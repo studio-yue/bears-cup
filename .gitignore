@@ -1,0 +1,14 @@
+# clasp：スクリプトIDはテスト用／本番用で差し替えるため、リポジトリには入れない
+.clasp.json
+.clasprc.json
+
+# 仕様書：テスト用スプレッドシートのURLや運営の内部情報を含むため、公開リポジトリには入れない
+SPEC.md
+
+# 秘密の値を誤って置いたときの保険
+.env
+*.secret
+secrets*
+
+.DS_Store
+node_modules/
