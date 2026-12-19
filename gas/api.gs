@@ -81,7 +81,10 @@ function doPost(e) {
   try {
     const fn = ACTIONS[body && body.action];
     if (!fn) return json_({ result: 'error', message: '不明な操作です。' });
-    return json_(fn(body));
+    const t0 = Date.now();
+    const out = fn(body);
+    if (body.debug === true) out._ms = Date.now() - t0;   // 調べるとき用：GASの中でかかった時間
+    return json_(out);
   } catch (err) {
     if (err instanceof ApiError) return json_(err.payload);
     console.error(err && err.stack ? err.stack : err);
@@ -104,8 +107,8 @@ function json_(obj) {
 ───────────────────────────── */
 
 /* 大会一覧（ログイン不要）。個人情報・正確な申込数は返さない */
-function actTournaments_() {
-  const ctx = load_();
+function actTournaments_(body, ctxIn) {
+  const ctx = ctxIn || load_();
   const today = todayKey_();
   return {
     result: 'ok',
@@ -117,8 +120,11 @@ function actTournaments_() {
 
 /* 自分の申し込みと保存内容 */
 function actMe_(body) {
-  const user = auth_(body);
-  const ctx = load_();
+  return meFor_(auth_(body));
+}
+
+function meFor_(user, ctxIn) {
+  const ctx = ctxIn || load_();
   const today = todayKey_();
   const visible = visibleTournaments_(ctx, today).map(t => t.id);
   const entries = {};
@@ -176,9 +182,9 @@ function actApply_(body) {
     row[COL.nameDup] = dup.nameDups.length > 0;
     row[COL.route] = 'LINE';
     row[COL.lineName] = user.name;
-    ctx.entrySh.getRange(lastRowOf_(ctx.entrySh) + 1, 1, 1, ENTRY_WRITE_COLS).setValues([row]);
+    ctx.entrySh.getRange(ctx.entryLast + 1, 1, 1, ENTRY_WRITE_COLS).setValues([row]);
     flagNameDups_(ctx, dup.nameDups);
-    ctx.privSh.getRange(lastRowOf_(ctx.privSh) + 1, 1, 1, 3).setValues([[id, user.id, token]]);
+    ctx.privSh.getRange(ctx.privLast + 1, 1, 1, 3).setValues([[id, user.id, token]]);
     SpreadsheetApp.flush();
 
     const waitNo = waiting ? c.waiting + 1 : 0;
@@ -190,7 +196,7 @@ function actApply_(body) {
       },
     };
   });
-  return finish_(done);
+  return withSnapshot_(finish_(done), body, user);
 }
 
 /* 変更（LINEログイン または 変更用トークン） */
@@ -238,18 +244,15 @@ function actUpdate_(body) {
       return { response: { result: 'ok', id: entry.id, status: status === ST_WAIT ? 'waiting' : 'confirmed', waitNo, unchanged: true } };
     }
 
-    const set = (col, v) => ctx.entrySh.getRange(entry.row, col + 1).setValue(v);
-    set(COL.event, d.ev.name);
-    set(COL.team, d.team);
-    set(COL.p1, d.p1);
-    set(COL.p2, d.p2);
-    set(COL.tel, d.tel);
-    set(COL.rank, d.rank);
-    set(COL.status, status);
-    set(COL.waitAt, waitAt);
-    set(COL.changedAt, now);
-    if (dup.suspects.length) set(COL.dup, true);
-    if (dup.nameDups.length) set(COL.nameDup, true);
+    // 隣り合う列はまとめて書く（D〜I：種目〜申告ランク、L〜M：状態・待ち登録日時、O〜Q：重複・最終変更日時）
+    const row = entry.row;
+    ctx.entrySh.getRange(row, COL.event + 1, 1, 6).setValues([[d.ev.name, d.team, d.p1, d.p2, d.tel, d.rank]]);
+    ctx.entrySh.getRange(row, COL.status + 1, 1, 2).setValues([[status, waitAt]]);
+    ctx.entrySh.getRange(row, COL.dup + 1, 1, 3).setValues([[
+      r[COL.dup] === true || dup.suspects.length > 0,
+      r[COL.nameDup] === true || dup.nameDups.length > 0,
+      now,
+    ]]);
     flagNameDups_(ctx, dup.nameDups);
 
     const who = changerName_(entry, user, body);
@@ -262,7 +265,7 @@ function actUpdate_(body) {
       notice: { kind: 'updated', ctx, t, entry, owner, who, d, changes, status, waitNo, freedOld, user },
     };
   });
-  return finish_(done);
+  return withSnapshot_(finish_(done), body, user);
 }
 
 /* 取り消し（LINEログイン または 変更用トークン）。開催日当日まで */
@@ -296,7 +299,7 @@ function actCancel_(body) {
       notice: { kind: 'cancelled', ctx, t, entry, owner, prevStatus: entry.status, fee, feeYen, promote, user },
     };
   });
-  return finish_(done);
+  return withSnapshot_(finish_(done), body, user);
 }
 
 /* 自動入力用の保存内容（種目ごとに1件） */
@@ -313,6 +316,24 @@ function actSaveDraft_(body) {
     sh.getRange(at, 1, 1, 8).setValues([[user.id, d.ev.name, d.team, d.p1, d.p2, d.rank, d.tel, new Date()]]);
     return { result: 'ok' };
   });
+}
+
+/* 成功したときは、最新の大会一覧・自分の申し込みを同封する（フロントが読み込み直す往復を省いて、待ち時間を短くする） */
+function withSnapshot_(res, body, user) {
+  if (res.result !== 'ok') return res;
+  try {
+    const ctx = load_();   // 書き込んだあとの状態を1回だけ読み直して、両方に使う
+    const snap = { tournaments: actTournaments_(null, ctx) };
+    if (user) snap.me = meFor_(user, ctx);
+    if (body.editToken) {
+      try { snap.byToken = actEntryByToken_({ editToken: body.editToken }); }
+      catch (err) { if (err instanceof ApiError) snap.byToken = err.payload; else throw err; }
+    }
+    res.snapshot = snap;
+  } catch (err) {
+    console.error('最新の状態を同封できませんでした', err && err.stack ? err.stack : err);   // フロントが読み込み直す
+  }
+  return res;
 }
 
 /* ロックの外で通知を送ってから、応答を返す（通知に失敗しても申し込みは取り消さない） */
@@ -493,51 +514,89 @@ function waitList_(ctx, tid, evKey, excludeId) {
 ───────────────────────────── */
 function load_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const tourSh = ss.getSheetByName('大会');
-  const entrySh = ss.getSheetByName('申込一覧');
-  const privSh = ss.getSheetByName('非公開');
-  const savedSh = ss.getSheetByName('保存内容');
-  const histSh = ss.getSheetByName('変更履歴');
-  if (!tourSh || !entrySh || !privSh || !savedSh || !histSh) fail_('error', 'スプレッドシートの初期設定がまだです。');
-  checkColumns_(entrySh);
+  const id = ss.getId();
 
-  const tours = readTournaments_(tourSh);
-  const entries = readEntries_(entrySh);
+  // シートの読み込みは Sheets API でまとめて行う（SpreadsheetApp で1タブずつ読むと、1回ごとに0.2秒ほどかかるため）
+  let data, confVals;
+  try {
+    data = Sheets.Spreadsheets.Values.batchGet(id, {
+      ranges: ["'大会'!A1:L", "'申込一覧'!A1:T", "'非公開'!A1:C", "'保存内容'!A1:G"],
+      valueRenderOption: 'UNFORMATTED_VALUE',
+      dateTimeRenderOption: 'SERIAL_NUMBER',
+    }).valueRanges.map(v => v.values || []);
+    // 設定は「9:00」などを表示どおりの文字で読む
+    confVals = Sheets.Spreadsheets.Values.get(id, "'設定'!A1:B", { valueRenderOption: 'FORMATTED_VALUE' }).values || [];
+  } catch (err) {
+    console.error('シートを読めませんでした', err && err.message);
+    fail_('error', 'スプレッドシートの初期設定がまだです。');
+  }
+  const [tourVals, entryVals, privVals, savedVals] = data;
+
+  checkColumns_(entryVals[0] || []);
+  const tours = readTournaments_(tourVals.map(r => fromApi_(r, TOURNAMENT_HEADERS.length, [0, 2, 3])));
+  const entries = readEntries_(entryVals.map(r => fromApi_(r, ENTRY_WRITE_COLS, [COL.at, COL.tid, COL.waitAt, COL.changedAt, COL.cancelAt])));
   const owners = {};
   const byToken = {};
-  const pl = lastRowOf_(privSh);
-  if (pl > 1) {
-    privSh.getRange(2, 1, pl - 1, 3).getValues().forEach(r => {
-      const id = String(r[0]).trim();
-      if (!id) return;
-      const o = { id, userId: String(r[1]).trim(), token: String(r[2]).trim() };
-      owners[id] = o;
-      if (o.token) byToken[o.token] = o;
-    });
-  }
+  privVals.slice(1).forEach(r => {
+    const pid = String(r[0] == null ? '' : r[0]).trim();
+    if (!pid) return;
+    const o = { id: pid, userId: String(r[1] == null ? '' : r[1]).trim(), token: String(r[2] == null ? '' : r[2]).trim() };
+    owners[pid] = o;
+    if (o.token) byToken[o.token] = o;
+  });
+  const conf = {};
+  confVals.slice(1).forEach(r => {
+    const k = String(r[0] || '').trim();
+    if (k && !(k in conf)) conf[k] = String(r[1] || '').trim();
+  });
+
+  // 書き込みに使うシートは、使うときに取りに行く
+  const sheets = {};
+  const sheet = name => sheets[name] || (sheets[name] = ss.getSheetByName(name));
   return {
-    ss, tourSh, entrySh, privSh, savedSh, histSh,
-    conf: readSettings_(ss), tours, entries, owners,
-    tourById: id => tours.find(t => t.id === id) || null,
+    ss, conf, tours, entries, owners,
+    // 最後の行（追記する位置）。読み込んだデータから求めて、シートに聞きに行く回数を減らす
+    entryLast: entries.reduce((m, x) => Math.max(m, x.row), 1),
+    privLast: Math.max(privVals.length, 1),
+    savedRows: savedVals.slice(1).map(r => fromApi_(r, 7, [])),
+    get tourSh() { return sheet('大会'); },
+    get entrySh() { return sheet('申込一覧'); },
+    get privSh() { return sheet('非公開'); },
+    get savedSh() { return sheet('保存内容'); },
+    get histSh() { return sheet('変更履歴'); },
+    tourById: tid => tours.find(t => t.id === tid) || null,
     ownerByToken: tok => (tok && Object.prototype.hasOwnProperty.call(byToken, tok) ? byToken[tok] : null),
   };
 }
 
+/* Sheets API の1行 → SpreadsheetApp の getValues と同じ形（長さをそろえ、日付の列は Date に） */
+function fromApi_(row, n, dateCols) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const v = row[i];
+    out.push(v === undefined || v === null ? '' : dateCols.includes(i) && typeof v === 'number' ? serialToDate_(v) : v);
+  }
+  return out;
+}
+
+/* スプレッドシートの日付のシリアル値（日本時間）→ Date */
+function serialToDate_(serial) {
+  return new Date(Math.round((serial - 25569) * 864e5) - 9 * 3600e3);
+}
+
 /* 申込一覧の見出しが想定どおりか（列の入れ替えで別の列に書き込まないように） */
-function checkColumns_(entrySh) {
-  const head = entrySh.getRange(1, 1, 1, ENTRY_WRITE_COLS).getDisplayValues()[0];
-  const bad = Object.keys(COL).filter(k => head[COL[k]] !== COL_HEADERS[k] || ENTRY_HEADERS[COL[k]] !== COL_HEADERS[k]);
+function checkColumns_(head) {
+  const bad = Object.keys(COL).filter(k => String(head[COL[k]]).trim() !== COL_HEADERS[k] || ENTRY_HEADERS[COL[k]] !== COL_HEADERS[k]);
   if (bad.length) {
     console.error('申込一覧の列が想定と違います', bad.map(k => `${k}: ${head[COL[k]]}`));
     fail_('error', '申し込みを受け付けられない状態です。運営にお問い合わせください。');
   }
 }
 
-function readTournaments_(sh) {
-  const last = lastRowOf_(sh);
-  if (last < 2) return [];
+/* 大会タブの値（見出し行を含む）→ 大会の一覧 */
+function readTournaments_(vals) {
   const seen = {};
-  return sh.getRange(2, 1, last - 1, TOURNAMENT_HEADERS.length).getValues()
+  return vals.slice(1)
     .filter(r => r[0] instanceof Date)
     .map(r => {
       const date = r[0];
@@ -553,13 +612,12 @@ function readTournaments_(sh) {
     .sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
-function readEntries_(sh) {
-  const last = lastRowOf_(sh);
-  if (last < 2) return [];
-  return sh.getRange(2, 1, last - 1, ENTRY_WRITE_COLS).getValues()
+/* 申込一覧の値（見出し行を含む）→ 申し込みの一覧。row はシートの行番号 */
+function readEntries_(vals) {
+  return vals.slice(1)
     .map((r, i) => ({
       row: i + 2,
-      r,
+      r: r.slice(0, ENTRY_WRITE_COLS),
       id: String(r[COL.id]).trim(),
       tid: toDateKey_(r[COL.tid]),
       ev: evByName_(String(r[COL.event]).trim()),
@@ -568,22 +626,9 @@ function readEntries_(sh) {
     .filter(x => x.id);
 }
 
-function readSettings_(ss) {
-  const sh = ss.getSheetByName('設定');
-  const map = {};
-  if (!sh || sh.getLastRow() < 2) return map;
-  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues().forEach(([k, v]) => {
-    k = String(k).trim();
-    if (k && !(k in map)) map[k] = String(v).trim();
-  });
-  return map;
-}
-
 function savedOf_(ctx, userId) {
   const out = {};
-  const last = lastRowOf_(ctx.savedSh);
-  if (last < 2) return out;
-  ctx.savedSh.getRange(2, 1, last - 1, 7).getValues().forEach(r => {
+  ctx.savedRows.forEach(r => {
     if (String(r[0]) !== userId) return;
     const ev = evByName_(String(r[1]));
     if (ev) out[ev.key] = { team: String(r[2]), p1: String(r[3]), p2: String(r[4]), rank: String(r[5]), tel: String(r[6]) };
@@ -594,7 +639,8 @@ function savedOf_(ctx, userId) {
 function addHistory_(ctx, id, who, changes, now) {
   if (!changes.length) return;
   const rows = changes.map(c => [now, id, who, c.label, c.before, c.after]);
-  ctx.histSh.getRange(lastRowOf_(ctx.histSh) + 1, 1, rows.length, 6).setValues(rows);
+  const sh = ctx.histSh;   // 変更履歴には数式やチェックボックスがないので getLastRow で足りる
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, 6).setValues(rows);
 }
 
 /* ─────────────────────────────
@@ -620,8 +666,9 @@ function publicTournament_(ctx, t, today) {
       const base = { key: ev.key, name: ev.name, players: ev.players };
       if (closed) return Object.assign(base, { state: 'closed' });
       const left = freeOf_(t, ev.key, counts_(ctx, t.id, ev.key, null));
-      if (left === 0) return Object.assign(base, { state: 'full' });
-      if (left <= few) return Object.assign(base, { state: 'few', left });
+      // 定員（cap）は残りが少ないときだけ返す（カードの残り枠のバーに使う）
+      if (left === 0) return Object.assign(base, { state: 'full', cap: t.caps[ev.key] });
+      if (left <= few) return Object.assign(base, { state: 'few', left, cap: t.caps[ev.key] });
       return Object.assign(base, { state: 'open' });
     }),
   };

@@ -24,6 +24,7 @@ function makeSheet(name) {
       sh.notes = moved;
     },
     notes: {},
+    getDataRange: () => makeRange(sh, 1, 1, Math.max(sh.getLastRow(), 1), Math.max(sh.getLastColumn(), 1)),
     getRange: (a, b, c, d) => {
       if (typeof a === 'string') {
         const m = /^([A-Z]+)(\d+)/.exec(a);
@@ -49,12 +50,29 @@ function makeRange(sh, row, col, nr, nc) {
   return r;
 }
 
+let SHEETS_REF = null;
+function sheetValues(a1, render) {
+  const m = /^'(.+)'!A1:([A-Z]+)$/.exec(a1);
+  const sh = SHEETS_REF[m[1]];
+  if (!sh) throw new Error('Unable to parse range: ' + a1);
+  const nc = m[2].split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+  const rows = sh.data.slice(0, sh.getLastRow()).map(r => {
+    const out = (r || []).slice(0, nc).map(v => (v && typeof v.getTime === 'function'
+      ? (render === 'FORMATTED_VALUE' ? v.toISOString() : (v.getTime() + 9 * 3600e3) / 864e5 + 25569)
+      : v === '' || v === undefined || v === null ? undefined : v));
+    while (out.length && out[out.length - 1] === undefined) out.pop();   // 本物と同じく、行の末尾の空欄は返さない
+    return out.map(v => (v === undefined ? '' : v));
+  });
+  return rows.length ? rows : undefined;
+}
+
 function makeGlobals() {
   const sheets = {};
   const props = {};
   const logs = [];
   const fetches = [];
   const ss = {
+    getId: () => 'test-sheet',
     getSheetByName: n => sheets[n] || null,
   };
   const tzParts = d => {
@@ -77,9 +95,15 @@ function makeGlobals() {
       },
     },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ text: s, setMimeType() { return this; } }) },
+    // Sheets API（まとめて読む）の代わり。日付はシリアル値（日本時間）で返す
+    Sheets: { Spreadsheets: { Values: {
+      batchGet: (id, opt) => ({ valueRanges: opt.ranges.map(r => ({ values: sheetValues(r, opt.valueRenderOption) })) }),
+      get: (id, r, opt) => ({ values: sheetValues(r, opt.valueRenderOption) }),
+    } } },
     UrlFetchApp: { fetch: (url, opt) => { fetches.push({ url, opt }); return { getResponseCode: () => 200, getContentText: () => '{}' }; } },
     Logger: { log: () => {} },
   };
+  SHEETS_REF = sheets;
   return { g, sheets, props, logs, fetches };
 }
 
@@ -161,6 +185,9 @@ test('入力エラー：未入力・同じ名前・電話番号・同意', () =>
 test('申し込み：正規化して参加確定、申込IDと非公開', () => {
   const r = call(Object.assign({ action: 'apply', tid: open.id }, dev, form({ team: 'ＡＢＣ　 チーム', tel: '０９０−1234−5678' })));
   assert.deepStrictEqual([r.result, r.id, r.status], ['ok', 'A0001', 'confirmed']);
+  // 最新の大会一覧と自分の申し込みが同封される（フロントの読み込み直しを省く）
+  assert.strictEqual(r.snapshot.tournaments.result, 'ok');
+  assert.ok(r.snapshot.me.entries[open.id].some(e => e.id === 'A0001'));
   const row = rowOf('A0001');
   assert.strictEqual(row[4], 'ABC チーム');
   assert.strictEqual(row[7], '09012345678');
@@ -231,7 +258,10 @@ test('変更用トークン：本人確認なしで変更・取り消し、違�
   assert.deepStrictEqual([v.result, v.entry.id, v.entry.waitNo], ['ok', 'A0001', 3]);
   assert.strictEqual(call({ action: 'cancel', editToken: token, id: 'TEST-001' }).result, 'auth');
   assert.strictEqual(call({ action: 'cancel', editToken: 'nope' }).result, 'auth');
-  assert.strictEqual(call({ action: 'cancel', editToken: token }).result, 'ok');
+  const c = call({ action: 'cancel', editToken: token });
+  assert.strictEqual(c.result, 'ok');
+  assert.strictEqual(c.snapshot.byToken.result, 'not_found');   // 取り消したので、変更用URLはもう使えない
+  assert.ok(!c.snapshot.me);                                     // トークンだけのときは、LINEの申し込み一覧は返さない
   assert.ok(env.sheets['変更履歴'].data.some(x => x[1] === 'A0001' && String(x[2]).includes('（変更用URL）')));
 });
 
