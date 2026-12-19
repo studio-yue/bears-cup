@@ -17,6 +17,7 @@ function makeSheet(name) {
     getLastRow: () => { for (let r = data.length - 1; r >= 0; r--) if ((data[r] || []).some(v => v !== '' && v != null)) return r + 1; return 0; },
     getLastColumn: () => Math.max(0, ...data.map(r => (r || []).length)),
     getMaxColumns: () => 26,
+    deleteRow: r => { data.splice(r - 1, 1); },
     getRange: (a, b, c, d) => {
       if (typeof a === 'string') {
         const m = /^([A-Z]+)(\d+)/.exec(a);
@@ -79,7 +80,7 @@ const env = makeGlobals();
 const ctx = vm.createContext(env.g);
 const gasDir = path.join(__dirname, '..', 'gas');
 const src = fs.readdirSync(gasDir).filter(f => f.endsWith('.gs')).sort().map(f => fs.readFileSync(path.join(gasDir, f), 'utf8')).join('\n');
-vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData };', ctx);
+vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples };', ctx);
 const G = ctx.__;
 const CtxDate = vm.runInContext('Date', ctx);   // GAS 側の Date（instanceof を合わせるため）
 
@@ -259,6 +260,13 @@ test('Webhook：join のグループIDは候補に記録するだけ（設定は
 test('不明な操作・壊れた送信', () => {
   assert.strictEqual(call({ action: 'drop' }).result, 'error');
   assert.strictEqual(JSON.parse(G.doPost({ postData: { contents: '{' } }).text).result, 'error');
+});
+
+test('テスト用データを消す：TEST- と仮ユーザーの申し込み・テスト用の大会が消える', () => {
+  G.clearSamples();
+  ['申込一覧', '非公開', '変更履歴', '保存内容', '大会'].forEach(name => {
+    assert.strictEqual(env.sheets[name].getLastRow(), 1, name + ' に行が残っている');
+  });
 });
 
 console.log(`\n${n} 件すべて成功`);

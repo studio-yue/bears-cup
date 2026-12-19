@@ -661,7 +661,7 @@ function feeYen_(conf) {
 ───────────────────────────── */
 function withLock_(fn) {
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) fail_('busy', '混み合っています。少し時間をおいて、もう一度お試しください。');
+  if (!lock.tryLock(30000)) fail_('busy', '混み合っています。少し時間をおいて、もう一度お試しください。');
   try { return fn(); } finally { lock.releaseLock(); }
 }
 

@@ -411,14 +411,31 @@ function seedDemoData() {
     `・受付終了の大会：${dateKey_(closed)}（取り消しのテスト用）`);
 }
 
-/* メニュー：テスト用データを消す（申込IDが TEST- で始まる行と、テスト用の大会・保存内容） */
+/* メニュー：テスト用データを消す
+   ・申込IDが TEST- で始まる行
+   ・仮ユーザー（dev-user-1／2）が DEV_MODE で申し込んだ行（非公開タブで持ち主を見る）
+   ・テスト用の大会・仮ユーザーの保存内容 */
 function clearSamples() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ids = new Set();
+  const priv = ss.getSheetByName('非公開');
+  if (priv && lastRowOf_(priv) > 1) {
+    priv.getRange(2, 1, lastRowOf_(priv) - 1, 2).getValues().forEach(r => {
+      const id = String(r[0]);
+      if (id.startsWith('TEST-') || DEV_USER_IDS.includes(String(r[1]))) ids.add(id);
+    });
+  }
   ['申込一覧', '非公開', '変更履歴'].forEach(name => {
     const sh = ss.getSheetByName(name);
-    if (!sh) return;
+    if (!sh || lastRowOf_(sh) < 2) return;
     const col = name === '変更履歴' ? 2 : 1;   // 変更履歴は B列が申込ID
-    findRowsByPrefix_(sh, 'TEST-', col).reverse().forEach(r => sh.deleteRow(r));
+    const last = lastRowOf_(sh, col);
+    if (last < 2) return;
+    const vals = sh.getRange(2, col, last - 1, 1).getValues();
+    for (let i = vals.length - 1; i >= 0; i--) {
+      const id = String(vals[i][0]);
+      if (id.startsWith('TEST-') || ids.has(id)) sh.deleteRow(i + 2);
+    }
   });
 
   const saved = ss.getSheetByName('保存内容');
