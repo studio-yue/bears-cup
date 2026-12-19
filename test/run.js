@@ -17,7 +17,13 @@ function makeSheet(name) {
     getLastRow: () => { for (let r = data.length - 1; r >= 0; r--) if ((data[r] || []).some(v => v !== '' && v != null)) return r + 1; return 0; },
     getLastColumn: () => Math.max(0, ...data.map(r => (r || []).length)),
     getMaxColumns: () => 26,
-    deleteRow: r => { data.splice(r - 1, 1); },
+    deleteRow: r => {
+      data.splice(r - 1, 1);
+      const moved = {};
+      Object.entries(sh.notes).forEach(([k, v]) => { const [rr, cc] = k.split(',').map(Number); if (rr !== r) moved[`${rr > r ? rr - 1 : rr},${cc}`] = v; });
+      sh.notes = moved;
+    },
+    notes: {},
     getRange: (a, b, c, d) => {
       if (typeof a === 'string') {
         const m = /^([A-Z]+)(\d+)/.exec(a);
@@ -37,6 +43,8 @@ function makeRange(sh, row, col, nr, nc) {
     getValue: () => get(row - 1, col - 1),
     setValues: vals => { vals.forEach((rr, i) => rr.forEach((v, j) => { (sh.data[row - 1 + i] = sh.data[row - 1 + i] || [])[col - 1 + j] = v; })); return r; },
     setValue: v => { (sh.data[row - 1] = sh.data[row - 1] || [])[col - 1] = v; return r; },
+    setNotes: ns => { ns.forEach((rr, i) => rr.forEach((v, j) => { sh.notes[`${row + i},${col + j}`] = v; })); return r; },
+    getNotes: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => sh.notes[`${row + i},${col + j}`] || '')),
   };
   return r;
 }
@@ -262,8 +270,13 @@ test('不明な操作・壊れた送信', () => {
   assert.strictEqual(JSON.parse(G.doPost({ postData: { contents: '{' } }).text).result, 'error');
 });
 
-test('テスト用データを消す：TEST- と仮ユーザーの申し込み・テスト用の大会が消える', () => {
+test('テスト用データを消す：TEST- と仮ユーザーの申し込み・テスト用の大会が消える（本物の大会は残る）', () => {
+  const tour = env.sheets['大会'];
+  tour.data.splice(1, 0, [new CtxDate(2027, 2, 1), '', '', '', 72, 72]);   // 本物の大会（メモなし）を先頭に
+  tour.notes = Object.fromEntries(Object.entries(tour.notes).map(([k, v]) => { const [rr, cc] = k.split(',').map(Number); return [`${rr + 1},${cc}`, v]; }));
   G.clearSamples();
+  assert.strictEqual(tour.getLastRow(), 2, '本物の大会が消えた／テスト用が残った');
+  tour.data.splice(1, 1);
   ['申込一覧', '非公開', '変更履歴', '保存内容', '大会'].forEach(name => {
     assert.strictEqual(env.sheets[name].getLastRow(), 1, name + ' に行が残っている');
   });

@@ -63,6 +63,9 @@ const SETTING_ROWS = [
   ['注意事項', '競技場内外での事故・盗難・紛失等については一切責任を負いかねます', ''],
 ];
 
+/* テスト用の大会の目印（開催日のセルのメモ） */
+const DEMO_NOTE = 'テスト用の大会（メニュー「テスト用データを消す」で消えます）';
+
 /* テスト用（DEV_MODE）の仮のLINEユーザー。API の DEV_MODE と同じ値 */
 const DEV_USER_IDS = ['dev-user-1', 'dev-user-2'];
 
@@ -378,7 +381,8 @@ function seedDemoData() {
   tour.getRange(tRow, 1, 2, 1).setValues([[open], [closed]]);
   tour.getRange(tRow, 5, 2, 2).setValues([[3, 12], [1, 72]]);
   tour.getRange(tRow, 12, 2, 1).setValues([[true], [true]]);
-  PropertiesService.getScriptProperties().setProperty('DEMO_TOURNAMENTS', JSON.stringify([dateKey_(open), dateKey_(closed)]));
+  // テスト用の大会の目印：開催日のセルのメモ（「テスト用データを消す」はこのメモで見分ける）
+  tour.getRange(tRow, 1, 2, 1).setNotes([[DEMO_NOTE], [DEMO_NOTE]]);
 
   // 申込ID, 受付日時, 開催日, 種目, チーム名, 選手1, 選手2, 電話番号, 申告ランク, 決定ランク, 成績, 状態, 待ち登録日時, キャンセル料, 重複の疑い, 名前重複, 最終変更日時, 取消日時, 経路, LINE表示名
   const W = '女子ダブルス', M = 'ミックスダブルス';
@@ -444,14 +448,12 @@ function clearSamples() {
     for (let i = ids.length - 1; i >= 0; i--) if (DEV_USER_IDS.includes(String(ids[i][0]))) saved.deleteRow(i + 2);
   }
 
-  const props = PropertiesService.getScriptProperties();
-  const demo = JSON.parse(props.getProperty('DEMO_TOURNAMENTS') || '[]');
   const tour = ss.getSheetByName('大会');
-  if (tour && demo.length) {
-    const keys = tourDateKeys_(tour);
-    for (let i = keys.length - 1; i >= 0; i--) if (demo.includes(keys[i])) tour.deleteRow(i + 2);
+  const last = tour ? lastRowOf_(tour) : 1;
+  if (last > 1) {
+    const notes = tour.getRange(2, 1, last - 1, 1).getNotes();
+    for (let i = notes.length - 1; i >= 0; i--) if (notes[i][0] === DEMO_NOTE) tour.deleteRow(i + 2);
   }
-  props.deleteProperty('DEMO_TOURNAMENTS');
   alert_('テスト用のデータ（申し込み・大会・保存内容）を消しました。');
 }
 
