@@ -44,6 +44,7 @@
     tokenEntry: null,    // 変更用URLの申し込み
     loaded: false,       // 大会一覧を読み込んだか
     loadError: false,
+    friend: null,        // 公式アカウントの友だちか（LIFFで確かめる。分からなければ null）
   };
 
   /* ── helpers ── */
@@ -155,10 +156,56 @@
     tokenNotice = r.message || 'この変更用URLは使えません。';
   }
 
-  /* ログイン：テスト用の仮ユーザー、または LINE（段階4で LIFF をつなぐ） */
+  /* ── LINEログイン（LIFF） ──
+     LINEアプリの中（リッチメニューなど）で開いたときは、開いた時点でログイン済みになる。
+     外のブラウザでは「LINEでログイン」で liff.login() に進み、ログインして戻ってくる */
+  let liffReady = false;
+  async function initLiff() {
+    if (DEV_USER || !CONFIG.LIFF_ID || !window.liff) return;
+    try {
+      await liff.init({ liffId: CONFIG.LIFF_ID });
+      liffReady = true;
+      if (!liff.isLoggedIn()) return;
+      idToken = liff.getIDToken() || '';
+      if (idToken) state.linked = true;
+      await checkFriend();
+    } catch (e) {
+      console.error('LIFFの初期化に失敗', e);
+    }
+  }
+
+  /* 公式アカウントの友だちか。友だちでなくても申し込みは止めない（確認メッセージが届かないだけ） */
+  async function checkFriend() {
+    if (!liffReady || !liff.isLoggedIn()) return;
+    try {
+      const f = await liff.getFriendship();
+      state.friend = !!f.friendFlag;
+    } catch (e) {
+      state.friend = null;
+    }
+  }
+
+  function friendNoticeHTML() {
+    if (!state.linked || state.friend !== false || !CONFIG.FRIEND_URL) return '';
+    return `
+      <div class="friend-note">
+        <p>申し込みの確認をLINEでお送りするため、公式アカウントを友だち追加してください。</p>
+        <a class="btn btn--line btn--sm" href="${esc(CONFIG.FRIEND_URL)}" target="_blank" rel="noopener">友だち追加</a>
+      </div>`;
+  }
+
+  /* ログイン：LINE（LIFF）、またはテスト用の仮ユーザー */
   async function login() {
-    if (!DEV_USER && !idToken) {
-      showError('LINEでのログインは、ただいま準備中です。', 'LINEでログイン');
+    if (!DEV_USER) {
+      if (!liffReady) {
+        showError('LINEのログインを準備できませんでした。電波のよい所で、ページを再読み込みしてください。', 'LINEでログイン');
+        return;
+      }
+      // LINEアプリの中では、開き直すとログインし直せる
+      if (liff.isInClient()) { location.reload(); return; }
+      // ログインの有効期限が切れたときは、一度ログアウトしてからログインし直す
+      if (liff.isLoggedIn()) liff.logout();
+      liff.login({ redirectUri: location.href });
       return;
     }
     try {
@@ -223,6 +270,7 @@
             <p class="line-status"><span class="ok">${ICON_CHECK}</span>LINEでログイン中</p>
             <p class="line-name">${esc(state.lineName)} さん</p>
             <p class="line-desc">申し込みたい大会のカードを開いて、お申し込みください。ご家族やお友達のチームも、何チームでも申し込めます。</p>
+            ${friendNoticeHTML()}
           </div>
         </div>`;
     }
@@ -502,7 +550,7 @@
           <button type="button" class="btn btn--line btn--block" data-action="link">LINEでログイン</button>
         </div>`;
     }
-    return doneListHTML(t) + newEntryHTML(t);
+    return (state.token ? '' : friendNoticeHTML()) + doneListHTML(t) + newEntryHTML(t);
   }
 
   /* シートを開いたときに全体を描画 */
@@ -861,7 +909,11 @@
         case 'not_found':
           showError(r.message);
           return reload();
-        default:   // auth / busy / error
+        case 'auth':
+          // ログインの有効期限切れなど：ログインの案内に戻す
+          if (!state.token) { state.linked = false; renderLine(); renderCards(); refreshSheet(); }
+          return showError(r.message);
+        default:   // busy / error
           return showError(r.message);
       }
     }
@@ -1155,6 +1207,14 @@
     if (map && COMMON.venue) map.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(COMMON.venue)}`;
   }
 
+  // 友だち追加から戻ってきたら、もう一度確かめて案内を消す
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible' || state.friend !== false) return;
+    await checkFriend();
+    renderLine();
+    if (currentId) refreshSheet();
+  });
+
   /* ── init ── */
   if (DEV_USER) {
     state.linked = true;   // テストモード：LINEの中で開いたときと同じく、最初からログイン済み
@@ -1164,6 +1224,7 @@
   }
   renderCards();
   (async () => {
+    await initLiff();
     try {
       await loadData();
     } catch (e) {

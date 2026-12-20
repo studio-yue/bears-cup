@@ -1208,6 +1208,22 @@
   .field.is-error .rank-box { border-color: var(--color-error); }
 
   /* 保存した内容を自動入力したときのお知らせ */
+  /* 公式アカウントの友だち追加の案内（友だちでないと、確認メッセージがLINEに届かない） */
+  .friend-note {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-12);
+    margin-top: var(--sp-16);
+    background: var(--color-surface);
+    border-radius: var(--r-sm);
+    padding: var(--sp-16);
+    font-size: var(--fs-md);
+    color: var(--color-text-sub);
+    line-height: var(--lh-body);
+  }
+  .friend-note .btn { align-self: flex-start; }
+  .entry-area > .friend-note { margin: 0 0 var(--sp-24); }
+
   .autofill {
     display: flex;
     align-items: center;
@@ -1831,6 +1847,7 @@
 <!-- テストモード（?dev=1）のときだけ表示 -->
 <div class="dev-badge" id="devBadge" hidden></div>
 
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 
