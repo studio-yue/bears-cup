@@ -201,3 +201,16 @@ function handleWebhook_(body) {
   }
   return ContentService.createTextOutput('ok');
 }
+
+/**
+ * メニュー「LINEとの接続を許可する」。
+ * 外部（LINE）へ通信する権限を一度だけ許可してもらうための関数。
+ * LINE の公開されている設定情報を読みに行くだけで、トークンなどは送らない。
+ */
+function allowLineAccess() {
+  const res = UrlFetchApp.fetch('https://api.line.me/oauth2/v2.1/verify', {
+    method: 'post', payload: { id_token: 'check', client_id: '0' }, muteHttpExceptions: true,
+  });
+  const ok = res.getResponseCode() > 0;
+  SpreadsheetApp.getUi().alert(ok ? 'LINEとの接続が許可されました。' : 'LINEにつながりませんでした。時間をおいて、もう一度お試しください。');
+}

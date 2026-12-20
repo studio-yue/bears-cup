@@ -88,7 +88,9 @@ function doPost(e) {
   } catch (err) {
     if (err instanceof ApiError) return json_(err.payload);
     console.error(err && err.stack ? err.stack : err);
-    return json_({ result: 'error', message: '処理中にエラーが起きました。時間をおいて、もう一度お試しください。' });
+    const out = { result: 'error', message: '処理中にエラーが起きました。時間をおいて、もう一度お試しください。' };
+    if (body && body.debug === true) out._error = String(err && err.message || err).slice(0, 300);   // 調べるとき用
+    return json_(out);
   }
 }
 

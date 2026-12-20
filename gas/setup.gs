@@ -90,6 +90,8 @@ function onOpen() {
     .addSeparator()
     .addItem('テスト用データを入れる', 'seedDemoData')
     .addItem('テスト用データを消す', 'clearSamples')
+    .addSeparator()
+    .addItem('LINEとの接続を許可する', 'allowLineAccess')
     .addToUi();
 }
 
