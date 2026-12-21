@@ -57,6 +57,8 @@
     --color-wait-bg: var(--orange-50);
     --color-error: var(--red-600);
     --color-error-bg: var(--red-50);
+    --color-soon: var(--red-600);        /* 締切間近 */
+    --color-soon-bg: var(--red-50);
     --color-dark: var(--gray-900);
     --color-on-dark: var(--white);
     --color-on-dark-sub: rgba(255,255,255,0.5);
@@ -707,6 +709,13 @@
     background: currentColor;
   }
   .chip--wait { background: var(--color-wait-bg); color: var(--color-wait); }
+  .chip--soon { background: var(--color-soon-bg); color: var(--color-soon); box-shadow: inset 0 0 0 1px currentColor; }
+  .chip--soon::before {
+    content: '';
+    width: 6px; height: 6px;
+    border-radius: var(--r-full);
+    background: currentColor;
+  }
   .chip--done { background: var(--color-dark); color: var(--color-on-dark); }
   .chip--closed { background: var(--gray-200); color: var(--gray-700); }
 

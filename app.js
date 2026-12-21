@@ -60,6 +60,11 @@
   const mineOf = t => (state.token ? (state.tokenEntry && state.tokenEntry.tid === t.id ? [state.tokenEntry] : []) : state.apps[t.id] || []);
   /* 受付の状態はGASが日本時間で判定した値（端末の時計がずれていても関係ない） */
   const isClosed = t => t.status === 'closed';
+  /* 締切間近：申込締切まで3日以内（当日を含む）。日付はGASが返す「今日」（日本時間）で数える */
+  const SOON_DAYS = 3;
+  let TODAY = '';
+  const daysToDeadline = t => (TODAY && t.deadlineDate ? Math.round((Date.parse(t.deadlineDate) - Date.parse(TODAY)) / 864e5) : Infinity);
+  const isSoon = t => !isClosed(t) && daysToDeadline(t) >= 0 && daysToDeadline(t) <= SOON_DAYS;
   const visibleTournaments = () => TOURNAMENTS;
   const fee = () => Number(String(COMMON.feeYen || '').replace(/\D/g, '')) || 2400;
   /* 名前・チーム名の照合用：全角半角・スペース・大文字小文字の違いを吸収 */
@@ -127,6 +132,7 @@
   function applySnapshot({ tournaments: list, me, byToken }) {
     if (!list || list.result !== 'ok') throw new Error((list && list.message) || 'tournaments');
     TOURNAMENTS = list.tournaments.map(toTournament);
+    TODAY = list.today || '';
     COMMON = Object.assign({}, COMMON, list.common || {});
     state.loaded = true;
     state.loadError = false;
@@ -241,6 +247,7 @@
     const n = mineOf(t).length;
     if (n) return `<span class="chip chip--done">${ICON_CHECK}申込済み${n > 1 ? ` ${n}組` : ''}</span>`;
     if (t.events.every(isFull)) return '<span class="chip chip--wait">キャンセル待ち受付中</span>';
+    if (isSoon(t)) return '<span class="chip chip--soon">締切間近</span>';
     return '<span class="chip chip--open">受付中</span>';
   }
 
