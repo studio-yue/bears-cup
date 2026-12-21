@@ -29,15 +29,25 @@ function evByName_(n) { return EVENT_DEFS.find(e => e.name === n) || null; }
 /* ── 申込一覧の列（0始まり）。setup.gs の ENTRY_HEADERS と同じ順番
    （GAS はファイルを名前順に読むので、ここでは ENTRY_HEADERS を直接使わず、load_ で一致を確かめる） ── */
 const COL = {
-  id: 0, at: 1, tid: 2, event: 3, team: 4, p1: 5, p2: 6, tel: 7, rank: 8,
-  status: 11, waitAt: 12, fee: 13, dup: 14, nameDup: 15, changedAt: 16, cancelAt: 17, route: 18, lineName: 19,
+  id: 0, at: 1, tid: 2, event: 3, team: 4, p1s: 5, p1g: 6, p2s: 7, p2g: 8, tel: 9, rank: 10,
+  status: 11, waitAt: 12, fee: 13, paid: 14, feeAt: 15, dup: 16, nameDup: 17, changedAt: 18, cancelAt: 19,
+  route: 20, lineName: 21, email: 22, block: 23, place: 24,
 };
 const COL_HEADERS = {
-  id: '申込ID', at: '受付日時', tid: '開催日', event: '種目', team: 'チーム名', p1: '選手1', p2: '選手2', tel: '電話番号',
-  rank: '申告ランク', status: '状態', waitAt: 'キャンセル待ち登録日時', fee: 'キャンセル料', dup: '重複の疑い',
-  nameDup: '名前重複', changedAt: '最終変更日時', cancelAt: '取消日時', route: '申込経路', lineName: 'LINE表示名',
+  id: '申込ID', at: '受付日時', tid: '開催日', event: '種目', team: 'チーム名',
+  p1s: '選手1 姓', p1g: '選手1 名', p2s: '選手2 姓', p2g: '選手2 名', tel: '電話番号',
+  rank: '申告ランク', status: '状態', waitAt: 'キャンセル待ち登録日時', fee: 'キャンセル料', paid: 'キャンセル料支払い済み',
+  feeAt: 'キャンセル料の連絡日', dup: '重複の疑い', nameDup: '名前重複', changedAt: '最終変更日時', cancelAt: '取消日時',
+  route: '申込経路', lineName: 'LINE表示名', email: 'メールアドレス', block: 'ブロック', place: '順位',
 };
-const ENTRY_WRITE_COLS = 20;   // 待ち順（数式の列）の手前まで
+const ENTRY_WRITE_COLS = 25;   // 待ち順（数式の列）の手前まで（A〜Y）
+const ENTRY_DATE_COLS = [COL.at, COL.tid, COL.waitAt, COL.feeAt, COL.changedAt, COL.cancelAt];
+const FEE_DAYS = 7;            // キャンセル料：開催日を含めて7日以内（開催日の6日前から当日まで）の取り消し
+
+/* 「姓 名」 */
+function fullName_(s, g) { return [String(s == null ? '' : s).trim(), String(g == null ? '' : g).trim()].filter(Boolean).join(' '); }
+function p1Of_(r) { return fullName_(r[COL.p1s], r[COL.p1g]); }
+function p2Of_(r) { return fullName_(r[COL.p2s], r[COL.p2g]); }
 
 const ST_OK = '参加確定', ST_WAIT = 'キャンセル待ち', ST_CANCEL = '取消';
 
@@ -174,13 +184,10 @@ function actApply_(body) {
     row[COL.at] = now;
     row[COL.tid] = t.date;
     row[COL.event] = d.ev.name;
-    row[COL.team] = d.team;
-    row[COL.p1] = d.p1;
-    row[COL.p2] = d.p2;
-    row[COL.tel] = d.tel;
-    row[COL.rank] = d.rank;
+    putEntry_(row, d);
     row[COL.status] = waiting ? ST_WAIT : ST_OK;
     row[COL.waitAt] = waiting ? now : '';
+    row[COL.paid] = false;
     row[COL.dup] = dup.suspects.length > 0;
     row[COL.nameDup] = dup.nameDups.length > 0;
     row[COL.route] = 'LINE';
@@ -218,7 +225,7 @@ function actUpdate_(body) {
     if (dup.suspects.length && body.confirm !== true) return needsConfirm_(dup.suspects);
 
     const r = entry.r;
-    const before = { event: r[COL.event], team: r[COL.team], p1: r[COL.p1], p2: r[COL.p2], rank: r[COL.rank], tel: r[COL.tel] };
+    const before = { event: r[COL.event], team: r[COL.team], p1: p1Of_(r), p2: p2Of_(r), rank: r[COL.rank], tel: r[COL.tel] };
     const after = { event: d.ev.name, team: d.team, p1: d.p1, p2: d.p2, rank: d.rank, tel: d.tel };
     const labels = { event: '種目', team: 'チーム名', p1: '選手1', p2: '選手2', rank: '申告ランク', tel: '電話番号' };
     const changes = Object.keys(after)
@@ -247,9 +254,11 @@ function actUpdate_(body) {
       return { response: { result: 'ok', id: entry.id, status: status === ST_WAIT ? 'waiting' : 'confirmed', waitNo, unchanged: true } };
     }
 
-    // 隣り合う列はまとめて書く（D〜I：種目〜申告ランク、L〜M：状態・待ち登録日時、O〜Q：重複・最終変更日時）
+    // 隣り合う列はまとめて書く（D〜K：種目〜申告ランク、L〜M：状態・待ち登録日時、Q〜S：重複・最終変更日時）
     const row = entry.row;
-    ctx.entrySh.getRange(row, COL.event + 1, 1, 6).setValues([[d.ev.name, d.team, d.p1, d.p2, d.tel, d.rank]]);
+    const vals = new Array(ENTRY_WRITE_COLS).fill('');
+    putEntry_(vals, d);
+    ctx.entrySh.getRange(row, COL.event + 1, 1, COL.rank - COL.event + 1).setValues([vals.slice(COL.event, COL.rank + 1)]);
     ctx.entrySh.getRange(row, COL.status + 1, 1, 2).setValues([[status, waitAt]]);
     ctx.entrySh.getRange(row, COL.dup + 1, 1, 3).setValues([[
       r[COL.dup] === true || dup.suspects.length > 0,
@@ -282,13 +291,12 @@ function actCancel_(body) {
     const t = ctx.tourById(entry.tid);
     if (!t || today > t.id) fail_('closed', '開催日を過ぎたため、取り消しはできません。');
 
-    const afterDeadline = today > t.deadlineKey;
-    const fee = afterDeadline && entry.status === ST_OK;
+    const fee = entry.status === ST_OK && today >= t.feeFromKey;   // 開催日を含めて7日以内の、参加確定の取り消し
     const now = new Date();
     const set = (col, v) => ctx.entrySh.getRange(entry.row, col + 1).setValue(v);
     set(COL.status, ST_CANCEL);
     set(COL.cancelAt, now);
-    if (fee) set(COL.fee, 'あり');
+    if (fee) { set(COL.fee, 'あり'); set(COL.feeAt, now); }
 
     const who = changerName_(entry, user, body);
     addHistory_(ctx, entry.id, who, [{ label: '状態', before: entry.status, after: ST_CANCEL }], now);
@@ -299,7 +307,7 @@ function actCancel_(body) {
     const feeYen = feeYen_(ctx.conf);
     return {
       response: { result: 'ok', id: entry.id, fee, feeYen: fee ? feeYen : 0 },
-      notice: { kind: 'cancelled', ctx, t, entry, owner, prevStatus: entry.status, fee, feeYen, promote, user },
+      notice: { kind: 'cancelled', ctx, t, entry, owner, prevStatus: entry.status, fee, feeYen, promote, user, now },
     };
   });
   return withSnapshot_(finish_(done), body, user);
@@ -316,7 +324,7 @@ function actSaveDraft_(body) {
     const rows = last > 1 ? sh.getRange(2, 1, last - 1, 2).getValues() : [];
     const i = rows.findIndex(r => String(r[0]) === user.id && String(r[1]) === d.ev.name);
     const at = i >= 0 ? i + 2 : last + 1;
-    sh.getRange(at, 1, 1, 8).setValues([[user.id, d.ev.name, d.team, d.p1, d.p2, d.rank, d.tel, new Date()]]);
+    sh.getRange(at, 1, 1, 10).setValues([[user.id, d.ev.name, d.team, d.p1s, d.p1g, d.p2s, d.p2g, d.rank, d.tel, new Date()]]);
     return { result: 'ok' };
   });
 }
@@ -404,24 +412,30 @@ function validate_(body, isNew) {
   const d = {
     ev,
     team: clean_(body.team),
-    p1: clean_(body.p1),
-    p2: clean_(body.p2),
-    rank: clean_(body.rank).toUpperCase(),
+    p1s: clean_(body.p1s), p1g: clean_(body.p1g),
+    p2s: clean_(body.p2s), p2g: clean_(body.p2g),
+    rank: rankOf_(body.rank),
     tel: telDigits_(body.tel),
   };
+  d.p1 = fullName_(d.p1s, d.p1g);
+  d.p2 = fullName_(d.p2s, d.p2g);
   const errors = [];
   const add = (key, message) => errors.push({ key, message });
   const [l1, l2] = ev ? ev.players : ['選手1', '選手2'];
+  const name = (key, label, s, g) => {
+    if (!s && !g) return add(key, `${label}のお名前を入力してください`);
+    if (!s) return add(key, `${label}の姓を入力してください`);
+    if (!g) return add(key, `${label}の名を入力してください`);
+    if (s.length > 20 || g.length > 20) return add(key, '姓・名は、それぞれ20文字以内で入力してください');
+    return true;
+  };
 
   if (!ev) add('event', '出場種目を選んでください');
   if (!d.team) add('team', 'チーム名を入力してください');
   else if (d.team.length > 40) add('team', 'チーム名は40文字以内で入力してください');
-  if (!d.p1) add('p1', `${l1}のお名前を入力してください`);
-  else if (d.p1.length > 30) add('p1', 'お名前は30文字以内で入力してください');
-  if (!d.p2) add('p2', `${l2}のお名前を入力してください`);
-  else if (d.p2.length > 30) add('p2', 'お名前は30文字以内で入力してください');
-  else if (d.p1 && normKey_(d.p1) === normKey_(d.p2)) add('p2', `${l1}と同じお名前になっています`);
-  if (!RANKS.includes(d.rank)) add('rank', 'ランクを選んでください');
+  const ok1 = name('p1', l1, d.p1s, d.p1g) === true;
+  if (name('p2', l2, d.p2s, d.p2g) === true && ok1 && normKey_(d.p1) === normKey_(d.p2)) add('p2', `${l1}と同じお名前になっています`);
+  if (!RANK_OPTIONS.includes(d.rank)) add('rank', clean_(body.rank) ? 'ランクは1つ、または隣り合う2つを選んでください' : 'ランクを選んでください');
   if (!clean_(body.tel)) add('tel', '代表者の電話番号を入力してください');
   else if (!/^\d{10,11}$/.test(d.tel)) add('tel', '電話番号は10〜11桁の数字で入力してください');
   if (isNew) {
@@ -430,6 +444,24 @@ function validate_(body, isNew) {
   }
   if (errors.length) fail_('invalid', `入力内容をご確認ください（${errors.length}か所）`, { errors });
   return d;
+}
+
+/* ランク：「A」「a」「AB」「B・A」「A〜B」→ 並べて「A」「AB」。隣り合わない・3つ以上は、そのまま返して入力エラーにする */
+function rankOf_(v) {
+  const letters = [...new Set(nfkc_(v).toUpperCase().replace(/[^A-D]/g, '').split(''))].sort();
+  return letters.join('');
+}
+
+/* 入力内容を申込一覧の1行（配列）に入れる */
+function putEntry_(row, d) {
+  row[COL.event] = d.ev.name;
+  row[COL.team] = d.team;
+  row[COL.p1s] = d.p1s;
+  row[COL.p1g] = d.p1g;
+  row[COL.p2s] = d.p2s;
+  row[COL.p2g] = d.p2g;
+  row[COL.tel] = d.tel;
+  row[COL.rank] = d.rank;
 }
 
 /* ─────────────────────────────
@@ -441,7 +473,7 @@ function validate_(body, isNew) {
 function dupCheck_(ctx, t, d, userId, selfId) {
   const others = ctx.entries.filter(x => x.tid === t.id && x.status !== ST_CANCEL && x.id !== selfId);
   const names = [normKey_(d.p1), normKey_(d.p2)];
-  const namesOf = x => [normKey_(x.r[COL.p1]), normKey_(x.r[COL.p2])];
+  const namesOf = x => [normKey_(p1Of_(x.r)), normKey_(p2Of_(x.r))];
 
   const errors = [];
   if (userId) {
@@ -457,7 +489,7 @@ function dupCheck_(ctx, t, d, userId, selfId) {
 
   const pair = pairKey_(d.p1, d.p2);
   const team = normKey_(d.team);
-  const suspects = others.filter(x => pairKey_(x.r[COL.p1], x.r[COL.p2]) === pair && normKey_(x.r[COL.team]) === team);
+  const suspects = others.filter(x => pairKey_(p1Of_(x.r), p2Of_(x.r)) === pair && normKey_(x.r[COL.team]) === team);
   const nameDups = others.filter(x => !suspects.includes(x) && namesOf(x).some(n => names.includes(n)));
   return { suspects, nameDups };
 }
@@ -466,8 +498,8 @@ function dupCheck_(ctx, t, d, userId, selfId) {
 function needsConfirm_(suspects) {
   const matches = suspects.map(x => ({
     team: String(x.r[COL.team]),
-    p1: String(x.r[COL.p1]),
-    p2: String(x.r[COL.p2]),
+    p1: p1Of_(x.r),
+    p2: p2Of_(x.r),
     at: x.r[COL.at] instanceof Date ? mdJa_(x.r[COL.at]) : '',
   }));
   return {
@@ -523,7 +555,7 @@ function load_() {
   let data, confVals;
   try {
     data = Sheets.Spreadsheets.Values.batchGet(id, {
-      ranges: ["'大会'!A1:L", "'申込一覧'!A1:T", "'非公開'!A1:C", "'保存内容'!A1:G"],
+      ranges: ["'大会'!A1:L", "'申込一覧'!A1:Y", "'非公開'!A1:C", "'保存内容'!A1:I"],
       valueRenderOption: 'UNFORMATTED_VALUE',
       dateTimeRenderOption: 'SERIAL_NUMBER',
     }).valueRanges.map(v => v.values || []);
@@ -537,7 +569,7 @@ function load_() {
 
   checkColumns_(entryVals[0] || []);
   const tours = readTournaments_(tourVals.map(r => fromApi_(r, TOURNAMENT_HEADERS.length, [0, 2, 3])));
-  const entries = readEntries_(entryVals.map(r => fromApi_(r, ENTRY_WRITE_COLS, [COL.at, COL.tid, COL.waitAt, COL.changedAt, COL.cancelAt])));
+  const entries = readEntries_(entryVals.map(r => fromApi_(r, ENTRY_WRITE_COLS, ENTRY_DATE_COLS)));
   const owners = {};
   const byToken = {};
   privVals.slice(1).forEach(r => {
@@ -561,7 +593,7 @@ function load_() {
     // 最後の行（追記する位置）。読み込んだデータから求めて、シートに聞きに行く回数を減らす
     entryLast: entries.reduce((m, x) => Math.max(m, x.row), 1),
     privLast: Math.max(privVals.length, 1),
-    savedRows: savedVals.slice(1).map(r => fromApi_(r, 7, [])),
+    savedRows: savedVals.slice(1).map(r => fromApi_(r, 9, [])),
     get tourSh() { return sheet('大会'); },
     get entrySh() { return sheet('申込一覧'); },
     get privSh() { return sheet('非公開'); },
@@ -606,6 +638,8 @@ function readTournaments_(vals) {
       const deadline = r[3] instanceof Date ? r[3] : r[2] instanceof Date ? r[2] : new Date(date.getTime() - 7 * 864e5);
       return {
         id: dateKey_(date), date, deadline, deadlineKey: dateKey_(deadline),
+        feeFrom: new Date(date.getTime() - (FEE_DAYS - 1) * 864e5),
+        feeFromKey: dateKey_(new Date(date.getTime() - (FEE_DAYS - 1) * 864e5)),
         caps: { wd: Number(r[4]) || 0, mix: Number(r[5]) || 0 },
         venue: String(r[10] || '').trim(),
         public: r[11] === true,
@@ -634,7 +668,7 @@ function savedOf_(ctx, userId) {
   ctx.savedRows.forEach(r => {
     if (String(r[0]) !== userId) return;
     const ev = evByName_(String(r[1]));
-    if (ev) out[ev.key] = { team: String(r[2]), p1: String(r[3]), p2: String(r[4]), rank: String(r[5]), tel: String(r[6]) };
+    if (ev) out[ev.key] = { team: String(r[2]), p1s: String(r[3]), p1g: String(r[4]), p2s: String(r[5]), p2g: String(r[6]), rank: String(r[7]), tel: String(r[8]) };
   });
   return out;
 }
@@ -663,6 +697,9 @@ function publicTournament_(ctx, t, today) {
     wd: weekdayEn_(t.date),
     deadline: t.deadlineKey,
     deadlineJa: dateJa_(t.deadline),
+    feeFrom: t.feeFromKey,            // この日からの取り消しはキャンセル料がかかる（参加確定のとき）
+    feeFromJa: mdJa_(t.feeFrom),
+    feeNow: today >= t.feeFromKey,
     status: closed ? 'closed' : 'open',
     venue: t.venue,
     events: EVENT_DEFS.map(ev => {
@@ -686,8 +723,10 @@ function entryView_(ctx, x) {
     event: x.ev ? x.ev.key : '',
     eventName: x.ev ? x.ev.name : String(r[COL.event]),
     team: String(r[COL.team]),
-    p1: String(r[COL.p1]),
-    p2: String(r[COL.p2]),
+    p1s: String(r[COL.p1s]), p1g: String(r[COL.p1g]),
+    p2s: String(r[COL.p2s]), p2g: String(r[COL.p2g]),
+    p1: p1Of_(r),
+    p2: p2Of_(r),
     rank: String(r[COL.rank]),
     tel: String(r[COL.tel]),
     status: waiting ? 'waiting' : 'confirmed',

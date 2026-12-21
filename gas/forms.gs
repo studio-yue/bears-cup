@@ -11,10 +11,12 @@
  * 1時間ごとのトリガーで、フォームの「参加する大会」の選択肢を大会タブに合わせ、まとめ通知を送る。
  */
 
-const FORM_KEYS = { entry: 'ENTRY_FORM_ID', contact: 'CONTACT_FORM_ID', items: 'ENTRY_FORM_ITEMS' };
+const FORM_KEYS = { entry: 'ENTRY_FORM_ID', contact: 'CONTACT_FORM_ID', items: 'ENTRY_FORM_ITEMS', version: 'ENTRY_FORM_VERSION' };
+const ENTRY_FORM_VERSION = '2';   // 質問の作りを変えたら上げる（「フォームを作る」で、URLはそのまま質問だけ作り直す）
 const CONTACT_SHEET = 'お問い合わせ';
-const TRIGGER_FNS = ['onEntryFormSubmit', 'onContactFormSubmit', 'hourlyJob'];
-const EMAIL_COL = 22;   // 申込一覧の V 列「メールアドレス」（待ち順の右。メールで申し込んだ人の連絡先）
+const TRIGGER_FNS = ['onEntryFormSubmit', 'onContactFormSubmit', 'hourlyJob', 'onSheetEdit'];
+// ランクの選択肢（メールフォーム・手入力）。先頭の英字が値になる
+const RANK_CHOICES = ['A', 'AB（AとBのあいだ）', 'B', 'BC（BとCのあいだ）', 'C', 'CD（CとDのあいだ）', 'D'];
 
 /* ─────────────────────────────
    メニュー：フォームを作る
@@ -26,7 +28,9 @@ function setupForms() {
 
   const contact = openForm_(props.getProperty(FORM_KEYS.contact)) || createContactForm_(ss);
   props.setProperty(FORM_KEYS.contact, contact.getId());
-  const entry = openForm_(props.getProperty(FORM_KEYS.entry)) || createEntryForm_(contact);
+  let entry = openForm_(props.getProperty(FORM_KEYS.entry));
+  if (!entry) entry = createEntryForm_(contact);
+  else if (props.getProperty(FORM_KEYS.version) !== ENTRY_FORM_VERSION) buildEntryItems_(entry, contact);   // 古い作りのフォーム
   props.setProperty(FORM_KEYS.entry, entry.getId());
   [entry, contact].forEach(publish_);
   applyDoneMessages_(entry, contact);
@@ -38,6 +42,7 @@ function setupForms() {
   ScriptApp.newTrigger('onEntryFormSubmit').forForm(entry).onFormSubmit().create();
   ScriptApp.newTrigger('onContactFormSubmit').forForm(contact).onFormSubmit().create();
   ScriptApp.newTrigger('hourlyJob').timeBased().everyHours(1).create();
+  ScriptApp.newTrigger('onSheetEdit').forSpreadsheet(ss).onEdit().create();   // 運営がシートで「取消」にしたとき
 
   // サイトのボタンのリンク先（APIが設定タブから読んで返す）
   setSetting_('メールの申込フォームのURL', entry.getPublishedUrl());
@@ -83,6 +88,17 @@ function collectEmail_(form) {
 /* ── メールの申込フォーム ── */
 function createEntryForm_(contact) {
   const form = FormApp.create('ベアーズカップ 参加申込フォーム（メール）');
+  collectEmail_(form);
+  form.setAllowResponseEdits(false);
+  form.setLimitOneResponsePerUser(false);
+  form.setShowLinkToRespondAgain(true);
+  form.setProgressBar(false);
+  buildEntryItems_(form, contact);
+  return form;
+}
+
+/* 説明と質問を作る（すでにある質問は消して作り直す。URL・回答の記録はそのまま） */
+function buildEntryItems_(form, contact) {
   form.setDescription([
     'LINEをお持ちでない方の参加申込フォームです。',
     'ダブルスは、ペアのどちらか1名（代表者）がお申し込みください。',
@@ -92,11 +108,7 @@ function createEntryForm_(contact) {
     '申し込み後の変更・取り消しは、お問い合わせフォームからご連絡ください。',
     contact.getPublishedUrl(),
   ].join('\n'));
-  collectEmail_(form);
-  form.setAllowResponseEdits(false);
-  form.setLimitOneResponsePerUser(false);
-  form.setShowLinkToRespondAgain(true);
-  form.setProgressBar(false);
+  form.getItems().forEach(it => form.deleteItem(it));
 
   const items = {};
   const tour = form.addListItem().setTitle('参加する大会').setHelpText('受付中の大会から選んでください').setRequired(true);
@@ -114,11 +126,13 @@ function createEntryForm_(contact) {
     return it.getId();
   };
   items.team = text('チーム名', '出場ペアとしてのチーム名を1つ（例：チーム卓球）', 40);
-  items.p1 = text('選手1のお名前', '女子ダブルスは女子選手1、ミックスダブルスは男子選手のお名前', 30);
-  items.p2 = text('選手2のお名前', '女子ダブルスは女子選手2、ミックスダブルスは女子選手のお名前', 30);
+  items.p1s = text('選手1の姓', '女子ダブルスは女子選手1、ミックスダブルスは男子選手（例：卓球）', 20);
+  items.p1g = text('選手1の名', '（例：太郎）', 20);
+  items.p2s = text('選手2の姓', '女子ダブルスは女子選手2、ミックスダブルスは女子選手（例：卓球）', 20);
+  items.p2g = text('選手2の名', '（例：花子）', 20);
   items.rank = form.addMultipleChoiceItem().setTitle('ランク').setRequired(true)
-    .setHelpText('A：上級者 〜 D：初心者（目安）の自己申告です。これまでの成績などから、運営がランクを調整して対戦を組む場合があります')
-    .setChoiceValues(RANKS).getId();
+    .setHelpText('A：上級者 〜 D：初心者（目安）の自己申告です。あいだの場合は「AB」などを選んでください。これまでの成績などから、運営がランクを調整して対戦を組む場合があります')
+    .setChoiceValues(RANK_CHOICES).getId();
   const tel = form.addTextItem().setTitle('代表者の電話番号').setRequired(true).setHelpText('ハイフンはあってもなくても大丈夫です');
   tel.setValidation(FormApp.createTextValidation()
     .requireTextMatchesPattern('^[-－ー‐ 　()（）]*([0-9０-９][-－ー‐ 　()（）]*){10,11}$')
@@ -126,7 +140,7 @@ function createEntryForm_(contact) {
   items.tel = tel.getId();
 
   items.agreeFee = form.addCheckboxItem().setTitle('参加費・キャンセル料').setRequired(true)
-    .setHelpText('参加費は1チームにつき2,400円です。当日会場でお支払いください。申込締切（開催日の1週間前）を過ぎてからのキャンセルは、参加費の100%のキャンセル料がかかります。')
+    .setHelpText('参加費は1チームにつき2,400円です。当日会場でお支払いください。開催日の6日前から当日まで（開催日を含めて7日以内）のキャンセルは、参加費の100%のキャンセル料がかかります。')
     .setChoiceValues(['確認しました']).getId();
   items.agreePrivacy = form.addCheckboxItem().setTitle('個人情報の取り扱い').setRequired(true)
     .setHelpText([
@@ -138,8 +152,9 @@ function createEntryForm_(contact) {
     .setChoiceValues(['個人情報の取り扱いに同意します']).getId();
 
   // 質問の文言を運営が直しても転記が壊れないように、項目はIDで覚えておく
-  PropertiesService.getScriptProperties().setProperty(FORM_KEYS.items, JSON.stringify(items));
-  return form;
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty(FORM_KEYS.items, JSON.stringify(items));
+  props.setProperty(FORM_KEYS.version, ENTRY_FORM_VERSION);
 }
 
 /* ── お問い合わせフォーム（回答はこのスプレッドシートの「お問い合わせ」タブに入る） ── */
@@ -232,7 +247,8 @@ function entryAnswers_(response) {
     tourLabel,
     event: ev ? ev.key : '',
     eventName: one('event'),
-    team: one('team'), p1: one('p1'), p2: one('p2'), rank: one('rank'), tel: one('tel'),
+    team: one('team'), p1s: one('p1s'), p1g: one('p1g'), p2s: one('p2s'), p2g: one('p2g'),
+    rank: (/^[A-D]+/.exec(one('rank').trim()) || [''])[0], tel: one('tel'),
     email: String(response.getRespondentEmail() || '').trim(),
     route: 'メール',
   };
@@ -263,7 +279,12 @@ function addOfflineEntry_(x, strict) {
     } catch (err) {
       if (strict || !(err instanceof ApiError) || err.payload.result !== 'invalid') throw err;
       // メールフォームは送り直してもらえないので、そのまま入れて運営に確かめてもらう
-      d = { ev: evByKey_(x.event), team: clean_(x.team), p1: clean_(x.p1), p2: clean_(x.p2), rank: clean_(x.rank).toUpperCase(), tel: telDigits_(x.tel) };
+      d = {
+        ev: evByKey_(x.event), team: clean_(x.team), rank: rankOf_(x.rank), tel: telDigits_(x.tel),
+        p1s: clean_(x.p1s), p1g: clean_(x.p1g), p2s: clean_(x.p2s), p2g: clean_(x.p2g),
+      };
+      d.p1 = fullName_(d.p1s, d.p1g);
+      d.p2 = fullName_(d.p2s, d.p2g);
       if (!d.ev) fail_('invalid', '出場種目が読み取れませんでした。');
       warns.push('入力内容に問題があります：' + err.payload.errors.map(e => e.message).join('／'));
     }
@@ -280,24 +301,15 @@ function addOfflineEntry_(x, strict) {
     row[COL.at] = now;
     row[COL.tid] = t.date;
     row[COL.event] = d.ev.name;
-    row[COL.team] = d.team;
-    row[COL.p1] = d.p1;
-    row[COL.p2] = d.p2;
-    row[COL.tel] = d.tel;
-    row[COL.rank] = d.rank;
+    putEntry_(row, d);
     row[COL.status] = waiting ? ST_WAIT : ST_OK;
+    row[COL.paid] = false;
     row[COL.waitAt] = waiting ? now : '';
     row[COL.dup] = dup.suspects.length > 0;
     row[COL.nameDup] = dup.nameDups.length > 0;
     row[COL.route] = ROUTES.includes(x.route) ? x.route : '';
-    const at = ctx.entryLast + 1;
-    ctx.entrySh.getRange(at, 1, 1, ENTRY_WRITE_COLS).setValues([row]);
-    if (x.email) {
-      const head = ctx.entrySh.getRange(1, EMAIL_COL);
-      if (String(head.getValue()).trim() === '') head.setValue('メールアドレス');
-      if (String(head.getValue()).trim() === 'メールアドレス') ctx.entrySh.getRange(at, EMAIL_COL).setValue(String(x.email).slice(0, 200));
-      else warns.push(`メールアドレス（${x.email}）を書く列が見つかりませんでした`);
-    }
+    row[COL.email] = String(x.email || '').trim().slice(0, 200);
+    ctx.entrySh.getRange(ctx.entryLast + 1, 1, 1, ENTRY_WRITE_COLS).setValues([row]);
     flagNameDups_(ctx, dup.nameDups);
     SpreadsheetApp.flush();
 
@@ -375,12 +387,14 @@ function manualEntryHtml_(tours) {
     ${EVENT_DEFS.map(e => `<label><input type="radio" name="event" value="${e.key}">${e.name}</label>`).join('')}
   </div><div class="err" data-err="event"></div>
   <label>チーム名</label><input name="team"><div class="err" data-err="team"></div>
-  <div class="row">
-    <div><label id="l1">選手1</label><input name="p1"><div class="err" data-err="p1"></div></div>
-    <div><label id="l2">選手2</label><input name="p2"><div class="err" data-err="p2"></div></div>
-  </div>
+  <label id="l1">選手1</label>
+  <div class="row"><div><input name="p1s" placeholder="姓"></div><div><input name="p1g" placeholder="名"></div></div>
+  <div class="err" data-err="p1"></div>
+  <label id="l2">選手2</label>
+  <div class="row"><div><input name="p2s" placeholder="姓"></div><div><input name="p2g" placeholder="名"></div></div>
+  <div class="err" data-err="p2"></div>
   <label>ランク</label><div class="radio">
-    ${RANKS.map(r => `<label><input type="radio" name="rank" value="${r}">${r}</label>`).join('')}
+    ${RANK_OPTIONS.map(r => `<label><input type="radio" name="rank" value="${r}">${r}</label>`).join('')}
   </div><div class="err" data-err="rank"></div>
   <label>代表者の電話番号</label><input name="tel" inputmode="tel"><div class="err" data-err="tel"></div>
   <label>メールアドレス <span class="hint">（メールで受けたときだけ。なくても可）</span></label><input name="email" type="email">
@@ -403,13 +417,13 @@ function manualEntryHtml_(tours) {
     document.querySelectorAll('[data-err]').forEach(x => x.textContent = '');
     msg.className = ''; go.disabled = true; go.textContent = '登録しています…';
     const data = {};
-    ['tid', 'route', 'event', 'team', 'p1', 'p2', 'rank', 'tel', 'email'].forEach(n => data[n] = val(n));
+    ['tid', 'route', 'event', 'team', 'p1s', 'p1g', 'p2s', 'p2g', 'rank', 'tel', 'email'].forEach(n => data[n] = val(n));
     google.script.run.withSuccessHandler(r => {
       go.disabled = false; go.textContent = '登録する';
       if (r.result === 'ok') {
         msg.className = 'ok';
         msg.textContent = r.message + (r.notes && r.notes.length ? '\\n⚠ ' + r.notes.join('\\n⚠ ') : '') + '\\n続けて入力できます。';
-        ['team', 'p1', 'p2', 'tel', 'email'].forEach(n => f.elements[n].value = '');
+        ['team', 'p1s', 'p1g', 'p2s', 'p2g', 'tel', 'email'].forEach(n => f.elements[n].value = '');
         f.querySelectorAll('input[name=rank]').forEach(x => x.checked = false);
       } else {
         (r.errors || []).forEach(x => { const el = document.querySelector('[data-err="' + x.key + '"]'); if (el) el.textContent = x.message; });
@@ -446,6 +460,7 @@ function onContactFormSubmit(e) {
 function hourlyJob() {
   try { refreshEntryForm_(); } catch (err) { console.error('フォームの更新に失敗', err && err.stack ? err.stack : err); }
   syncTourTabsQuiet_();
+  try { sendFeeRemindersIfDue_(new Date()); } catch (err) { console.error('キャンセル料の催促に失敗', err && err.stack ? err.stack : err); }
   try { sendDigestIfDue_(new Date()); } catch (err) { console.error('まとめ通知に失敗', err && err.stack ? err.stack : err); }
 }
 
@@ -506,7 +521,7 @@ function digestText_(ctx, since, now, unsent) {
       const flags = [r[COL.dup] === true ? '⚠重複の疑い' : '', r[COL.nameDup] === true ? '⚠名前重複' : '', unsent.includes(x.id) ? '⚠確認メッセージ未送信' : '']
         .filter(Boolean).join(' ');
       lines.push(`・${r[COL.team]}（${x.id}${route}）${st}`);
-      lines.push(`　${r[COL.p1]}・${r[COL.p2]}／ランク${r[COL.rank]}${flags ? '　' + flags : ''}`);
+      lines.push(`　${p1Of_(r)}・${p2Of_(r)}／ランク${r[COL.rank]}${flags ? '　' + flags : ''}`);
     });
     if (t && x0.ev) {
       const c = counts_(ctx, t.id, x0.ev.key, null);

@@ -8,8 +8,8 @@
 
   /* ── 種目の表示用の情報（名前・選手欄のラベルはAPIから。ここは説明と入力例だけ） ── */
   const EVENT_UI = {
-    wd:  { rule: '女性同士のペア', ph: ['卓球 花子', '卓球 恵子'] },
-    mix: { rule: '男女のペア',     ph: ['卓球 太郎', '卓球 花子'] },
+    wd:  { rule: '女性同士のペア', ph: [['卓球', '花子'], ['卓球', '恵子']] },
+    mix: { rule: '男女のペア',     ph: [['卓球', '太郎'], ['卓球', '花子']] },
   };
 
   /* 大会の一覧（APIの大会一覧を、画面で使う形にしたもの） */
@@ -20,7 +20,9 @@
   };
 
   const RANKS = ['A', 'B', 'C', 'D'];
-  const SAVE_KEYS = ['team', 'p1', 'p2', 'rank', 'tel'];
+  const SAVE_KEYS = ['team', 'p1s', 'p1g', 'p2s', 'p2g', 'rank', 'tel'];
+  const NAME_KEYS = ['p1s', 'p1g', 'p2s', 'p2g'];
+  const joinName = (s, g) => [s, g].map(x => String(x || '').trim()).filter(Boolean).join(' ');
 
   /* テスト用の仮ログイン（?dev=1 / ?dev=2）。GASの DEV_MODE が true のときだけ通る。本番のGASでは拒否される */
   const DEV_USER = (() => {
@@ -36,7 +38,7 @@
   const state = {
     linked: false,
     lineName: '',
-    saved: {},       // 種目key → 保存した申込内容（team, p1, p2, rank, tel）。GASの「保存内容」タブ
+    saved: {},       // 種目key → 保存した申込内容（team, p1s, p1g, p2s, p2g, rank, tel）。GASの「保存内容」タブ
     apps: {},        // 大会ID → このLINEからの申し込み（複数チーム可）
     formOpen: {},    // 大会ID → 「別のチームを申し込む」を開いているか
     editing: null,   // 変更中の申し込み { tid, idx }
@@ -81,14 +83,17 @@
       deadline: a.deadlineJa, deadlineDate: a.deadline,
       status: a.status,
       venueOverride: a.venue || '',   // 会場がいつもと違う回だけ入っている
-      events: a.events.map(ev => Object.assign({}, ev, EVENT_UI[ev.key] || { rule: '', ph: ['', ''] })),
+      feeFromJa: a.feeFromJa,   // この日からの取り消しはキャンセル料がかかる（開催日を含めて7日以内）
+      feeNow: !!a.feeNow,
+      events: a.events.map(ev => Object.assign({}, ev, EVENT_UI[ev.key] || { rule: '', ph: [['', ''], ['', '']] })),
     };
   }
   /* APIの申し込み → 画面で使う形 */
   function toApp(e) {
     return {
       id: e.id, tid: e.tid, event: e.event, eventName: e.eventName,
-      team: e.team, p1: e.p1, p2: e.p2, rank: e.rank, tel: e.tel,
+      team: e.team, p1s: e.p1s, p1g: e.p1g, p2s: e.p2s, p2g: e.p2g,
+      p1: joinName(e.p1s, e.p1g), p2: joinName(e.p2s, e.p2g), rank: e.rank, tel: e.tel,
       waitlist: e.status === 'waiting', waitNo: e.waitNo, changed: e.changed,
     };
   }
@@ -413,9 +418,10 @@
         </label>`;
     }).join('');
 
+    // ランクは1つ、または隣り合う2つ（例：AB）。選べないものはグレーにする（bindForm の rankState）
     const ranks = RANKS.map(r => `
       <label class="rank-opt">
-        <input type="radio" name="rank" value="${r}"${v.rank === r ? ' checked' : ''}>
+        <input type="checkbox" name="rank" value="${r}"${String(v.rank || '').includes(r) ? ' checked' : ''}>
         <span class="rank-box">${r}</span>
       </label>`).join('');
 
@@ -452,17 +458,17 @@
           <label for="f-team">チーム名<span class="req">*</span></label>
           <input class="input" id="f-team" name="team" type="text" placeholder="チーム卓球" value="${esc(v.team || '')}" data-save>
         </div>
-        <div class="field" data-key="p1">
-          <label for="f-p1" id="l-p1">選手1<span class="req">*</span></label>
-          <input class="input" id="f-p1" name="p1" type="text" placeholder="卓球 花子" value="${esc(v.p1 || '')}" data-save>
-        </div>
-        <div class="field" data-key="p2">
-          <label for="f-p2" id="l-p2">選手2<span class="req">*</span></label>
-          <input class="input" id="f-p2" name="p2" type="text" placeholder="卓球 恵子" value="${esc(v.p2 || '')}" data-save>
-        </div>
+        ${['p1', 'p2'].map((k, i) => `
+        <div class="field" data-key="${k}">
+          <label for="f-${k}s" id="l-${k}">選手${i + 1}<span class="req">*</span></label>
+          <div class="name-row">
+            <input class="input" id="f-${k}s" name="${k}s" type="text" placeholder="姓" aria-label="姓" value="${esc(v[k + 's'] || '')}" data-save>
+            <input class="input" id="f-${k}g" name="${k}g" type="text" placeholder="名" aria-label="名" value="${esc(v[k + 'g'] || '')}" data-save>
+          </div>
+        </div>`).join('')}
         <fieldset class="field rank-field" data-key="rank">
           <legend>ランク<span class="req">*</span></legend>
-          <p class="ev-hint">A：上級者 〜 D：初心者（目安）の自己申告です。これまでの成績などから、運営がランクを調整して対戦を組む場合があります</p>
+          <p class="ev-hint">A：上級者 〜 D：初心者（目安）の自己申告です。あいだの場合は、隣り合う2つを選べます（例：AとB）。これまでの成績などから、運営がランクを調整して対戦を組む場合があります</p>
           <div class="rank-opts">${ranks}</div>
         </fieldset>
         <div class="field" data-key="tel">
@@ -478,7 +484,7 @@
               <span class="check-box" aria-hidden="true"></span>
               <span class="agree-text">
                 <span class="agree-main">参加費は1チームにつき${fee().toLocaleString()}円です。</span>
-                <span class="agree-sub">当日会場でお支払いください。申込締切（開催日の1週間前）を過ぎてからのキャンセルは、参加費の100%のキャンセル料がかかります。</span>
+                <span class="agree-sub">当日会場でお支払いください。開催日の6日前から当日まで（開催日を含めて7日以内）のキャンセルは、参加費の100%のキャンセル料がかかります。</span>
               </span>
             </label>
           </div>
@@ -650,10 +656,21 @@
 
     let submitted = false;  // 一度送信を押したあとは、入力のたびにその場で判定し直す
 
-    const setRank = r => { form.querySelectorAll('input[name="rank"]').forEach(x => { x.checked = x.value === r; }); };
+    const rankBoxes = () => [...form.querySelectorAll('input[name="rank"]')];
+    /* ランク：1つ選ぶと、隣り合わないものはグレー。2つ選ぶと、残りはすべてグレー。選んだものをもう一度押すと解除 */
+    const rankState = () => {
+      const on = rankBoxes().filter(x => x.checked).map(x => RANKS.indexOf(x.value));
+      rankBoxes().forEach(x => {
+        const i = RANKS.indexOf(x.value);
+        x.disabled = !x.checked && (on.length >= 2 || (on.length === 1 && Math.abs(on[0] - i) !== 1));
+      });
+    };
+    const setRank = r => { rankBoxes().forEach(x => { x.checked = String(r || '').includes(x.value); }); rankState(); };
+    rankState();
     const fieldOf = key => form.querySelector(`[data-key="${key}"]`);
     const KEYS = ['event', 'team', 'p1', 'p2', 'rank', 'tel', ...(isEdit ? [] : ['agreeFee', 'agreePrivacy'])];
     const TEXT_KEYS = ['team', 'p1', 'p2', 'tel'];
+    const partsOf = key => [clean(f[key + 's'].value), clean(f[key + 'g'].value)];
 
     const labelOf = i => {
       const ev = t.events.find(e => e.key === f.event.value);
@@ -662,7 +679,16 @@
 
     const valueOf = key => {
       if (key === 'agreeFee' || key === 'agreePrivacy') return f[key].checked ? 'yes' : '';
-      return key === 'event' || key === 'rank' ? f[key].value : clean(f[key].value);
+      if (key === 'rank') return rankBoxes().filter(x => x.checked).map(x => x.value).join('');
+      if (key === 'p1' || key === 'p2') return joinName(...partsOf(key));   // 「姓 名」。片方だけでも入っていれば空にしない
+      return key === 'event' ? f[key].value : clean(f[key].value);
+    };
+    const nameError = (key, i) => {
+      const [sei, mei] = partsOf(key);
+      if (!sei && !mei) return `${labelOf(i)}のお名前を入力してください`;
+      if (!sei) return `${labelOf(i)}の姓を入力してください`;
+      if (!mei) return `${labelOf(i)}の名を入力してください`;
+      return '';
     };
 
     /* 項目ごとの判定。問題なければ空文字、問題があればメッセージを返す */
@@ -671,10 +697,10 @@
       switch (key) {
         case 'event': return v ? '' : '出場種目を選んでください';
         case 'team':  return v ? '' : 'チーム名を入力してください';
-        case 'p1':    return v ? '' : `${labelOf(0)}のお名前を入力してください`;
+        case 'p1':    return nameError('p1', 0);
         case 'p2':
-          if (!v) return `${labelOf(1)}のお名前を入力してください`;
-          if (valueOf('p1') && norm(v) === norm(valueOf('p1'))) return `${labelOf(0)}と同じお名前になっています`;
+          if (nameError('p2', 1)) return nameError('p2', 1);
+          if (!nameError('p1', 0) && norm(v) === norm(valueOf('p1'))) return `${labelOf(0)}と同じお名前になっています`;
           return '';
         case 'rank':  return v ? '' : 'ランクを選んでください';
         case 'tel': {
@@ -734,7 +760,7 @@
     };
 
     const fillFrom = data => {
-      TEXT_KEYS.forEach(k => { f[k].value = (data && data[k]) || ''; });
+      ['team', 'tel', ...NAME_KEYS].forEach(k => { f[k].value = (data && data[k]) || ''; });
       setRank(data ? data.rank : '');
       ['team', 'p1', 'p2', 'rank', 'tel'].forEach(judge);
       refreshSummary();
@@ -748,8 +774,8 @@
       else btn.textContent = !own && isFull(ev) ? 'キャンセル待ちで変更する' : '変更を保存する';
       $('#l-p1', form).firstChild.textContent = ev.players[0];
       $('#l-p2', form).firstChild.textContent = ev.players[1];
-      f.p1.placeholder = ev.ph[0];   // 例の名前も種目に合わせる（ミックスは男性→女性の順）
-      f.p2.placeholder = ev.ph[1];
+      // 例の名前も種目に合わせる（ミックスは男性→女性の順）
+      ['p1', 'p2'].forEach((k, i) => { f[k + 's'].placeholder = `姓（${ev.ph[i][0]}）`; f[k + 'g'].placeholder = `名（${ev.ph[i][1]}）`; });
       // ラベルが変わるとメッセージの文言も変わるので、表示中のものは判定し直す
       ['p1', 'p2'].forEach(k => { if (fieldOf(k).matches('.is-error, .is-ok')) judge(k); });
 
@@ -809,9 +835,12 @@
     });
 
     // 欄から離れたとき：入力済みなら判定して、OKなら緑のチェック
+    // （姓から名へ移るときは、同じ項目の中なのでまだ判定しない）
     form.addEventListener('focusout', e => {
-      const key = e.target.closest('[data-key]')?.dataset.key;
+      const fieldEl = e.target.closest('[data-key]');
+      const key = fieldEl?.dataset.key;
       if (!key || !TEXT_KEYS.includes(key)) return;
+      if (e.relatedTarget && fieldEl.contains(e.relatedTarget)) return;
       judge(key);
       if (key === 'p1' && valueOf('p2')) judge('p2');
       refreshSummary();
@@ -820,7 +849,7 @@
     // 選ぶタイプ（種目・ランク・同意）は選んだ時点で判定
     form.addEventListener('change', e => {
       const key = e.target.closest('[data-key]')?.dataset.key;
-      if (e.target.name === 'rank') edited = true;
+      if (e.target.name === 'rank') { edited = true; rankState(); }
       if (e.target.name === 'event') onEvent();
       if (key && !TEXT_KEYS.includes(key)) judge(key);
       refreshSummary();
@@ -837,6 +866,7 @@
         team: valueOf('team'),
         p1: valueOf('p1'),
         p2: valueOf('p2'),
+        ...Object.fromEntries(NAME_KEYS.map(k => [k, clean(f[k].value)])),
         rank: valueOf('rank'),
         tel: valueOf('tel'),
       };
@@ -873,6 +903,7 @@
         team: valueOf('team'),
         p1: valueOf('p1'),
         p2: valueOf('p2'),
+        ...Object.fromEntries(NAME_KEYS.map(k => [k, clean(f[k].value)])),
         rank: valueOf('rank'),
         tel: valueOf('tel'),
       };
@@ -926,12 +957,11 @@
     }
   }
 
-  /* 取り消しの確認。受付終了後（申込締切の翌日以降）の参加確定はキャンセル料がかかる
-     （表示は案内。キャンセル料の有無はGASが判定して台帳に記録する） */
+  /* 取り消しの確認。開催日を含めて7日以内（開催日の6日前から当日まで）の参加確定はキャンセル料がかかる
+     （表示は案内。キャンセル料の有無はGASが判定して台帳に記録し、振込先をLINEで送る） */
   function askCancel(t, idx) {
     const a = mineOf(t)[idx];   // 入力途中の内容ではなく、申し込み済みの内容を表示する
-    const closed = isClosed(t);
-    const hasFee = closed && !a.waitlist;   // キャンセル待ちは参加が確定していないので、キャンセル料はかからない（運営決定）
+    const hasFee = t.feeNow && !a.waitlist;   // キャンセル待ちは参加が確定していないので、キャンセル料はかからない（運営決定）
     openDialog({
       title: 'この申し込みを取り消します。よろしいですか？',
       items: [
@@ -944,10 +974,10 @@
       ],
       tone: 'plain',
       desc: hasFee
-        ? '受付終了後の取り消しのため、キャンセル料がかかります。取り消した申し込みは元に戻せません。'
-        : closed
+        ? '開催日の7日前以降の取り消しのため、キャンセル料がかかります。取り消したあと、LINEで振込先をお送りします。取り消した申し込みは元に戻せません。'
+        : t.feeNow
           ? 'キャンセル待ちの申し込みのため、キャンセル料はかかりません。取り消した申し込みは元に戻せません。'
-          : `取り消した申し込みは元に戻せません。もう一度参加する場合は、改めてお申し込みください。申込締切（${t.deadline}）までの取り消しは、キャンセル料はかかりません。`,
+          : `取り消した申し込みは元に戻せません。もう一度参加する場合は、改めてお申し込みください。${t.feeFromJa ? `${t.feeFromJa}以降の取り消しは、キャンセル料（参加費の100%）がかかります。` : ''}`,
       ok: '取り消す',
       cancel: '取り消さない',
       danger: true,
@@ -1025,7 +1055,7 @@
       title: prev ? '次回の自動入力を、今回の内容に更新しますか？' : '次回、この内容を自動で入力しますか？',
       items: [
         `チーム名：${next.team}`,
-        `選手：${next.p1}・${next.p2}`,
+        `選手：${joinName(next.p1s, next.p1g)}・${joinName(next.p2s, next.p2g)}`,
         `ランク：${next.rank}`,
         `電話番号：${next.tel}`,
       ],

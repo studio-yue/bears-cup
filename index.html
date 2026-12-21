@@ -1213,6 +1213,12 @@
   }
 
   .rank-opt input:checked + .rank-box { border-color: var(--color-accent); background: var(--color-accent-tint); color: var(--color-accent); }
+  /* 隣り合わないランクは選べない（グレー） */
+  .rank-opt input:disabled + .rank-box { opacity: 0.35; background: var(--gray-200); }
+  .rank-opt:has(input:disabled) { cursor: default; }
+
+  /* 姓・名を横に並べる */
+  .name-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-8); }
   .rank-opt input:focus-visible + .rank-box { box-shadow: var(--ring); }
   .field.is-error .rank-box { border-color: var(--color-error); }
 
@@ -1727,7 +1733,7 @@
         </div>
         <div>
           <dt>キャンセル</dt>
-          <dd>開催日の1週間前を過ぎてからは、参加費の100%のキャンセル料がかかります</dd>
+          <dd>開催日の6日前から当日まで（開催日を含めて7日以内）のキャンセルは、参加費の100%のキャンセル料がかかります</dd>
         </div>
         <div>
           <dt>注意事項</dt>
@@ -1753,7 +1759,7 @@
           </details>
           <details class="faq-item">
             <summary><span class="faq-q grad-text">Q</span>申し込みを取り消したい場合は？<span class="faq-plus"></span></summary>
-            <p class="faq-a">大会のカードを開き、「申込内容を変更する」の画面のいちばん下にある「申し込みを取り消す」からお手続きください。サイトからの取り消しは、申込締切（開催日の1週間前）まで受け付けています。それ以降のキャンセルはキャンセル料（参加費の100%）がかかりますので、公式LINEのトークで運営にご連絡ください。</p>
+            <p class="faq-a">大会のカードを開き、「申込内容を変更する」の画面のいちばん下にある「申し込みを取り消す」からお手続きください。受付終了後は、申込済みの一覧の「申し込みを取り消す」から、開催日当日まで取り消せます。開催日の6日前から当日までの取り消しは、キャンセル料（参加費の100%）がかかります。その場合は、取り消したあとにLINEで振込先をお送りします。</p>
           </details>
           <details class="faq-item">
             <summary><span class="faq-q grad-text">Q</span>ランクはどう選べばいいですか？<span class="faq-plus"></span></summary>

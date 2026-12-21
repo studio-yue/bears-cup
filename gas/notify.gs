@@ -35,7 +35,7 @@ function noticeApplied_({ ctx, t, user, id, token, d, waitNo, dup, counts }) {
         `参加費（1チーム${yen_(feeYen_(c))}）は当日会場でお支払いください。`, '',
         '▼申込内容の確認・変更・取り消し',
         editUrl_(c, token), '',
-        `※申込締切（${mdJa_(t.deadline)}）を過ぎると、内容の変更はできません。取り消しは開催日当日までできますが、締切後はキャンセル料（${yen_(feeYen_(c))}）がかかります。`,
+        `※申込締切（${mdJa_(t.deadline)}）を過ぎると、内容の変更はできません。取り消しは開催日当日までできますが、${mdJa_(t.feeFrom)}以降の取り消しはキャンセル料（${yen_(feeYen_(c))}）がかかります。`,
       ];
   const sent = pushToUser_(user.id, user.dev, text.join('\n'));
 
@@ -66,7 +66,7 @@ function adminNewText_({ t, id, d, waitNo, dup, counts, route, extra }) {
   }
   if (dup.nameDups.length) {
     const x = dup.nameDups[0];
-    warn.push(`⚠ 名前重複あり（チーム「${x.r[COL.team]}」${x.r[COL.p1]}・${x.r[COL.p2]}）`);
+    warn.push(`⚠ 名前重複あり（チーム「${x.r[COL.team]}」${p1Of_(x.r)}・${p2Of_(x.r)}）`);
   }
   return [
     '【運営】新しい申し込みがありました', '',
@@ -114,32 +114,64 @@ function noticeUpdated_({ ctx, t, entry, owner, who, d, changes, status, waitNo,
   ].join('\n'));
 }
 
-/* ── 取り消し：参加者向け④、運営向け② ── */
-function noticeCancelled_({ ctx, t, entry, owner, prevStatus, fee, feeYen, promote, user }) {
+/* ── 取り消し：参加者向け④、運営向け② ──
+   キャンセル料がかかるときは、本人に振込先と支払い期限を送る（LINEで申し込んだ人だけ）
+   bySheet：運営がシートで状態を「取消」にしたとき */
+function noticeCancelled_({ ctx, t, entry, owner, prevStatus, fee, feeYen, promote, user, now, bySheet }) {
   const c = ctx.conf;
   const r = entry.r;
   const evName = entry.ev ? entry.ev.name : String(r[COL.event]);
-  const sent = pushToUser_(owner.userId, user && user.dev, [
+  const due = feeDueDate_(c, now || new Date());
+  const lineUser = owner && owner.userId ? owner.userId : '';
+  const sent = lineUser ? pushToUser_(lineUser, user && user.dev, [
     '【ベアーズカップ】お申し込みを取り消しました', '',
     `日程：${dateJa_(t.date)}`,
     `種目：${evName}`,
     `チーム：${r[COL.team]}`,
-    ...(fee ? ['', `受付終了後の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。お支払い方法は運営からご連絡します。`] : []),
+    ...(fee ? ['', ...feeRequestLines_(c, feeYen, due, '開催日の7日前以降の取り消しのため、')] : []),
     '', 'またのご参加をお待ちしています。',
-  ].join('\n'));
+  ].join('\n')) : 'none';
+
+  const feeNote = !fee ? []
+    : !lineUser ? ['', `開催日の7日前以降の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。`,
+      'LINEで申し込んでいない方なので、ご本人への連絡（振込先・期限）をお願いします。']
+    : sent === 'sent' || sent === 'dev' ? ['', `開催日の7日前以降の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。`,
+      `ご本人にLINEで振込先をお送りしました（期限：${mdJa_(due)}）。`,
+      '入金を確かめたら、申込一覧の「キャンセル料支払い済み」にチェックを入れてください。']
+    : ['', `開催日の7日前以降の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。`,
+      '⚠ ご本人にLINEを送れませんでした。振込先の連絡をお願いします。'];
+  const noBank = fee && !bankOf_(c) ? ['⚠ 設定タブの「振込先（キャンセル料）」が空のため、振込先を送れていません。'] : [];
 
   pushToAdmin_(c, [
     '【運営】申し込みの取り消しがありました', '',
     `${mdJa_(t.date)}・${evName}`,
     `チーム：${r[COL.team]}（申込ID ${entry.id}・代表 ${r[COL.tel]}）`,
     `状態：${prevStatus}`,
-    ...(fee ? ['', `受付終了後の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。対戦表の確認と、キャンセル料のご連絡をお願いします。`] : []),
+    ...(bySheet ? ['（スプレッドシートで「取消」に変更されました）'] : []),
+    ...feeNote,
+    ...noBank,
     ...(promote ? ['', 'キャンセル待ちの繰り上げができます。',
       `繰り上げの候補：キャンセル待ち1番目 ${promote.r[COL.team]}（代表 ${promote.r[COL.tel]}）`,
       'スプレッドシートで状態を「参加確定」に変えて、ご本人に連絡してください。'] : []),
-    ...userSendNote_(sent),
+    ...(fee || sent === 'none' ? [] : userSendNote_(sent)),
   ].join('\n'));
 }
+
+/* キャンセル料のお願いの文（取り消しの通知・催促で共通） */
+function feeRequestLines_(c, feeYen, due, reason) {
+  const bank = bankOf_(c);
+  return [
+    `${reason}キャンセル料（${yen_(feeYen)}）がかかります。`,
+    ...(bank
+      ? [`${mdJa_(due)}までに、下記へお振り込みください。`, '', bank, '',
+         '銀行振込以外にご希望のお支払い方法があれば、このトークでお知らせください。']
+      : ['お支払い方法は運営からご連絡します。']),
+  ];
+}
+
+function bankOf_(c) { return String(c['振込先（キャンセル料）'] || '').trim(); }
+function feeDays_(c) { return Math.max(parseInt(String(c['キャンセル料の支払い期限（日）'] || '7'), 10) || 7, 1); }
+function feeDueDate_(c, from) { return new Date(from.getTime() + feeDays_(c) * 864e5); }
 
 /* ── 文面の部品 ── */
 function detailLines_(t, evName, team, p1, p2, rank, tel) {

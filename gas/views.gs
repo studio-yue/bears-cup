@@ -5,7 +5,7 @@
  * 種目 → 状態（参加確定 → キャンセル待ち）→ 受付順・待ち順に並べて見せる。
  *
  * ・中身は数式で「申込一覧」から読むだけ（台帳は申込一覧の1つのまま。GASの読み書きは変えない）
- *   状態の変更（繰り上げなど）・決定ランク・成績の入力は「申込一覧」で行う
+ *   状態の変更（繰り上げ・取消）・キャンセル料の支払い済み・ブロック・順位の入力は「申込一覧」で行う
  * ・1時間ごとのトリガー（hourlyJob）で、新しい大会のタブを足し、終わった大会（開催日から7日過ぎ）や
  *   「大会」タブから消した大会のタブを片付ける。表示用なので、消してもデータは消えない
  * ・メニュー「大会ごとのタブを作り直す」で、すぐに作り直せる
@@ -100,34 +100,36 @@ function buildTourTab_(ss, key, date) {
     sh.getRange(r, 4).setFormula(cnt('キャンセル待ち'));
     sh.getRange(r, 5).setFormula(cnt('取消'));
   });
-  sh.getRange('A6').setValue('このタブは表示用です（自動で作り直されます）。状態の変更（繰り上げなど）・決定ランク・成績は「申込一覧」で入力してください。取消の申し込みはここには出しません。')
+  sh.getRange('A6').setValue('このタブは表示用です（自動で作り直されます）。状態の変更（繰り上げ・取消）・キャンセル料の支払い済み・ブロック・順位は「申込一覧」で入力してください。取消の申し込みはここには出しません。')
     .setFontColor(COLORS.headAuto);
 
   // 一覧：種目（女子 → ミックス）→ 状態（参加確定 → キャンセル待ち）→ 受付順（キャンセル待ちは待ち順）
-  const cols = ['申込ID', '受付日時', '種目', 'チーム名', '選手1', '選手2', '申告ランク', '決定ランク', '状態', '待ち順', '電話番号', '重複の疑い', '名前重複', '申込経路', 'メールアドレス'];
+  const cols = ['申込ID', '受付日時', '種目', 'チーム名', '選手1', '選手2', '申告ランク', '状態', '待ち順', '電話番号', '重複の疑い', '名前重複', '申込経路', 'メールアドレス'];
   const HEAD = 8;
   sh.getRange(HEAD, 1, 1, cols.length).setValues([cols]);
   styleHeader_(sh, cols.length, [], HEAD);
+  // 申込一覧の列：A=申込ID … Z=待ち順（setup.gs の ENTRY_HEADERS）
   const c = l => `${E}!${l}2:${l}`;
-  const pick = `{${['A', 'B', 'D', 'E', 'F', 'G', 'I', 'J', 'L', 'U', 'H', 'O', 'P', 'S', 'V'].map(c).join(', ')}, ` +
-    `IF(${c('D')}="${EVENTS[0]}", 1, 2), IF(${c('L')}="参加確定", 1, 2), IF(${c('L')}="キャンセル待ち", ${c('U')}, ${c('B')})}`;
+  const fullCol = (s, g) => `TRIM(${c(s)}&" "&${c(g)})`;
+  const pick = `ARRAYFORMULA({${[c('A'), c('B'), c('D'), c('E'), fullCol('F', 'G'), fullCol('H', 'I'), c('K'), c('L'), c('Z'), c('J'), c('Q'), c('R'), c('U'), c('W')].join(', ')}, ` +
+    `IF(${c('D')}="${EVENTS[0]}", 1, 2), IF(${c('L')}="参加確定", 1, 2), IF(${c('L')}="キャンセル待ち", ${c('Z')}, ${c('B')})})`;
   const n = cols.length;
   sh.getRange(HEAD + 1, 1).setFormula(
     `=IFERROR(CHOOSECOLS(SORT(FILTER(${pick}, ${c('C')}=${D}, ${c('L')}<>"取消", ${c('A')}<>""), ${n + 1}, TRUE, ${n + 2}, TRUE, ${n + 3}, TRUE), ` +
     `SEQUENCE(1, ${n})), "まだ申し込みはありません")`);
   sh.getRange(`B${HEAD + 1}:B`).setNumberFormat('yyyy/mm/dd hh:mm');
-  sh.getRange(`K${HEAD + 1}:K`).setNumberFormat('@');
+  sh.getRange(`J${HEAD + 1}:J`).setNumberFormat('@');
 
   // 色分け（申込一覧と同じ色）
-  const body = sh.getRange(`A${HEAD + 1}:O`);
+  const body = sh.getRange(`A${HEAD + 1}:N`);
   const rule = (f, bg) => SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(f).setBackground(bg).setRanges([body]).build();
   sh.setConditionalFormatRules([
-    rule(`=$L${HEAD + 1}=TRUE`, COLORS.dup),
-    rule(`=$M${HEAD + 1}=TRUE`, COLORS.nameDup),
-    rule(`=$I${HEAD + 1}="キャンセル待ち"`, COLORS.wait),
+    rule(`=$K${HEAD + 1}=TRUE`, COLORS.dup),
+    rule(`=$L${HEAD + 1}=TRUE`, COLORS.nameDup),
+    rule(`=$H${HEAD + 1}="キャンセル待ち"`, COLORS.wait),
   ]);
 
-  widths_(sh, [80, 120, 120, 130, 110, 110, 70, 70, 100, 60, 110, 80, 70, 80, 200]);
+  widths_(sh, [80, 120, 120, 130, 110, 110, 70, 100, 60, 110, 80, 70, 80, 200]);
   sh.setFrozenRows(HEAD);
   sh.protect().setDescription('表示用のタブ。直すときは「申込一覧」で').setWarningOnly(true);
   return sh;

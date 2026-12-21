@@ -114,7 +114,7 @@ const env = makeGlobals();
 const ctx = vm.createContext(env.g);
 const gasDir = path.join(__dirname, '..', 'gas');
 const src = fs.readdirSync(gasDir).filter(f => f.endsWith('.gs')).sort().map(f => fs.readFileSync(path.join(gasDir, f), 'utf8')).join('\n');
-vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addDeadlineTestTours, addManualEntry, sendDigestIfDue_, splitMessage_ };', ctx);
+vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addDeadlineTestTours, addManualEntry, sendDigestIfDue_, splitMessage_, sendFeeRemindersIfDue_, onSheetEdit };', ctx);
 const G = ctx.__;
 const CtxDate = vm.runInContext('Date', ctx);   // GAS 側の Date（instanceof を合わせるため）
 
@@ -135,6 +135,8 @@ G.seedDemoData();
 // 締切日（自動）は数式なので、テストでは手で入れる（開催日の7日前）
 env.sheets['大会'].data.slice(1).forEach(r => { r[3] = new CtxDate(r[0].getTime() - 7 * 864e5); });
 
+/* 表の行を、配列を作り直さずに消す（モックの表は最初の配列を見続けるため） */
+const dropRows = (sh, pred) => { for (let i = sh.data.length - 1; i >= 1; i--) if (sh.data[i] && pred(sh.data[i])) sh.data.splice(i, 1); };
 const call = body => JSON.parse(G.doPost({ postData: { contents: JSON.stringify(body) } }).text);
 const entries = () => env.sheets['申込一覧'].data.slice(1);
 const rowOf = id => entries().find(r => r[0] === id);
@@ -147,7 +149,19 @@ const list = call({ action: 'tournaments' });
 const open = list.tournaments.find(t => t.status === 'open');
 const closed = list.tournaments.find(t => t.status === 'closed');
 const dev = { devUser: 'dev-user-1' };
-const form = (o = {}) => Object.assign({ event: 'mix', team: 'テスト組', p1: '新井 一', p2: '新井 二', rank: 'B', tel: '090-1234-5678', agreeFee: true, agreePrivacy: true }, o);
+/* 「姓 名」を姓と名に分けて送る（テストを読みやすくするため、p1・p2 に「姓 名」で書く） */
+const names = o => {
+  const out = Object.assign({}, o);
+  ['p1', 'p2'].forEach(k => {
+    if (!(k in out)) return;
+    const [sei, ...mei] = String(out[k]).trim().split(/[\s　]+/);
+    out[k + 's'] = sei || '';
+    out[k + 'g'] = mei.join(' ');
+    delete out[k];
+  });
+  return out;
+};
+const form = (o = {}) => names(Object.assign({ event: 'mix', team: 'テスト組', p1: '新井 一', p2: '新井 二', rank: 'B', tel: '090-1234-5678', agreeFee: true, agreePrivacy: true }, o));
 
 test('大会一覧：受付中と受付終了、残り枠は基準以下だけ数を返す', () => {
   assert.strictEqual(list.result, 'ok');
@@ -192,33 +206,34 @@ test('申し込み：正規化して参加確定、申込IDと非公開', () => 
   assert.ok(r.snapshot.me.entries[open.id].some(e => e.id === 'A0001'));
   const row = rowOf('A0001');
   assert.strictEqual(row[4], 'ABC チーム');
-  assert.strictEqual(row[7], '09012345678');
+  assert.strictEqual(row[9], '09012345678');
+  assert.strictEqual([row[5], row[6], row[7], row[8]].join('/'), '新井/一/新井/二');
   assert.strictEqual(env.sheets['非公開'].data.find(x => x[0] === 'A0001')[1], 'dev-user-1');
   assert.ok(env.logs.some(l => l.includes('新しい申し込みがありました') && l.includes('参加確定 3／12組')));
 });
 
 test('重複①：同じLINEで同じ選手は送信不可', () => {
-  const r = call(Object.assign({ action: 'apply', tid: open.id }, dev, form({ event: 'wd', team: '別', p1: '田中由美', p2: '誰か' })));
+  const r = call(Object.assign({ action: 'apply', tid: open.id }, dev, form({ event: 'wd', team: '別', p1: '田中 由美', p2: '誰か 他' })));
   assert.strictEqual(r.result, 'blocked');
-  assert.deepStrictEqual(r.errors, [{ key: 'p1', message: '田中由美さんは、この大会に申込済みです' }]);
+  assert.strictEqual(JSON.stringify(r.errors), JSON.stringify([{ key: 'p1', message: '田中 由美さんは、この大会に申込済みです' }]));
 });
 
 test('重複②：選手2人＋チーム名一致は確認 → confirm で登録・フラグ', () => {
-  const body = Object.assign({ action: 'apply', tid: open.id }, dev, form({ event: 'wd', team: 'ベアーズａ', p1: '山田 花子', p2: '高橋美咲' }));
+  const body = Object.assign({ action: 'apply', tid: open.id }, dev, form({ event: 'wd', team: 'ベアーズａ', p1: '山田 花子', p2: '高橋 美咲' }));
   const r = call(body);
   assert.strictEqual(r.result, 'needs_confirm');
   assert.ok(r.lines[0].startsWith('チーム「ベアーズA」（高橋 美咲・山田 花子）'));
   assert.ok(!JSON.stringify(r).includes('0901'), '他人の電話番号を返さない');
   const r2 = call(Object.assign({ confirm: true }, body));
   assert.deepStrictEqual([r2.result, r2.status, r2.waitNo], ['ok', 'waiting', 2]);   // 女子は満員 → キャンセル待ち2番目
-  assert.strictEqual(rowOf(r2.id)[14], true);
+  assert.strictEqual(rowOf(r2.id)[16], true);
 });
 
 test('重複③：同じ選手名が別チーム → 名前重複（両方の行）', () => {
-  const r = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'やまだ', p1: '中村 早苗', p2: '別の人' })));
+  const r = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'やまだ', p1: '中村 早苗', p2: '別の 人' })));
   assert.strictEqual(r.result, 'ok');
-  assert.strictEqual(rowOf(r.id)[15], true);
-  assert.strictEqual(rowOf('TEST-003')[15], true);
+  assert.strictEqual(rowOf(r.id)[17], true);
+  assert.strictEqual(rowOf('TEST-003')[17], true);
 });
 
 test('締切後：申し込み・変更は closed、取り消しはキャンセル料あり', () => {
@@ -246,7 +261,7 @@ test('変更：種目を満員の女子へ → キャンセル待ち最後尾、
   assert.deepStrictEqual([r.result, r.status, r.waitNo], ['ok', 'waiting', 3]);
   const hist = env.sheets['変更履歴'].data.filter(x => x[1] === 'A0001').map(x => x[3]);
   assert.deepStrictEqual(hist, ['種目', '選手2', '状態']);
-  assert.ok(rowOf('A0001')[16] instanceof CtxDate);
+  assert.ok(rowOf('A0001')[18] instanceof CtxDate);
 });
 
 test('変更：内容が同じなら unchanged', () => {
@@ -282,11 +297,11 @@ test('保存内容：種目ごとに上書き', () => {
 
 test('定員ちょうどで次がキャンセル待ちになる（ミックス残り枠を埋める）', () => {
   let last;
-  for (let i = 0; i < 9; i++) last = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'うめ' + i, p1: 'ア' + i, p2: 'イ' + i })));
+  for (let i = 0; i < 9; i++) last = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'うめ' + i, p1: 'ア 太' + i, p2: 'イ 花' + i })));
   assert.strictEqual(last.status, 'confirmed');
   const t = call({ action: 'tournaments' }).tournaments.find(x => x.id === open.id);
   assert.strictEqual(t.events[1].state, 'full');
-  const next = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'あふれ', p1: 'ウ', p2: 'エ' })));
+  const next = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'あふれ', p1: 'ウ 太', p2: 'エ 花' })));
   assert.deepStrictEqual([next.status, next.waitNo], ['waiting', 1]);
 });
 
@@ -304,25 +319,25 @@ test('不明な操作・壊れた送信', () => {
 
 test('手入力：定員どおりに登録、重複はフラグだけ、入力エラーは止める、メールアドレスはV列', () => {
   const tid = open.id;
-  const bad = G.addManualEntry({ tid, route: '電話・SMS', event: 'wd', team: '', p1: 'あ', p2: 'あ', rank: 'B', tel: '1' });
+  const bad = G.addManualEntry(names({ tid, route: '電話・SMS', event: 'wd', team: '', p1: 'あ い', p2: 'あ い', rank: 'B', tel: '1' }));
   assert.strictEqual(bad.result, 'invalid');
   assert.strictEqual(bad.errors.map(e => e.key).join(), 'team,p2,tel');
+  const noMei = G.addManualEntry(names({ tid, route: '電話・SMS', event: 'wd', team: 'x', p1: 'あ', p2: 'う え', rank: 'AC', tel: '0312345678' }));
+  assert.strictEqual(noMei.errors.map(e => e.message).join('/'), '女子選手1の名を入力してください/ランクは1つ、または隣り合う2つを選んでください');
   // 女子は満員 → キャンセル待ち。TEST-002 と同じ選手＋チーム名 → 重複の疑い（止めない）
   const before = env.logs.length;
-  const r = G.addManualEntry({ tid, route: 'メール', event: 'wd', team: 'ベアーズA', p1: '山田花子', p2: '高橋 美咲', rank: 'c', tel: '03-1234-5678', email: 'a@example.com' });
+  const r = G.addManualEntry(names({ tid, route: 'メール', event: 'wd', team: 'ベアーズA', p1: '山田 花子', p2: '高橋 美咲', rank: 'c', tel: '03-1234-5678', email: 'a@example.com' }));
   assert.strictEqual(r.result, 'ok', JSON.stringify(r));
   assert.ok(/キャンセル待ち\d番目/.test(r.message));
   assert.ok(r.notes.some(n => n.includes('重複の疑い')));
   const id = /申込ID (A\d+)/.exec(r.message)[1];
   const row = rowOf(id);
-  assert.strictEqual(JSON.stringify([row[11], row[14], row[18], row[19]]), JSON.stringify(['キャンセル待ち', true, 'メール', '']));
-  assert.strictEqual(env.sheets['申込一覧'].data[0][21], 'メールアドレス');
-  assert.strictEqual(env.sheets['申込一覧'].data.find(x => x[0] === id)[21], 'a@example.com');
+  assert.strictEqual(JSON.stringify([row[10], row[11], row[16], row[20], row[21], row[22]]), JSON.stringify(['C', 'キャンセル待ち', true, 'メール', '', 'a@example.com']));
   assert.ok(!env.sheets['非公開'].data.some(x => x[0] === id), 'LINEの持ち主はいない');
   const notice = env.logs.slice(before).join('\n');
   assert.ok(notice.includes('申込経路：メール') && notice.includes('ご本人に届いていません'), notice);
   // 開催日を過ぎた・ない大会
-  assert.strictEqual(G.addManualEntry({ tid: '2000-01-01', route: '会場', event: 'wd', team: 'x', p1: 'a', p2: 'b', rank: 'A', tel: '0312345678' }).result, 'closed');
+  assert.strictEqual(G.addManualEntry(names({ tid: '2000-01-01', route: '会場', event: 'wd', team: 'x', p1: 'a b', p2: 'c d', rank: 'A', tel: '0312345678' })).result, 'closed');
   env.sheets['申込一覧'].deleteRow(env.sheets['申込一覧'].data.findIndex(x => x[0] === id) + 1);   // 後のテストのために消す
 });
 
@@ -330,7 +345,7 @@ test('まとめ通知：設定がまとめてのときは1件ずつ送らず、�
   conf.data.push(['新しい申し込みの通知', '1日1回まとめて'], ['まとめて送る時刻（時）', '20']);
   env.props.DIGEST_AT = String(Date.now() - 60e3);
   const before = env.logs.length;
-  const r = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'まとめ組', p1: 'まとめ一', p2: 'まとめ二' })));
+  const r = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'まとめ組', p1: 'まとめ 一', p2: 'まとめ 二' })));
   assert.strictEqual(r.result, 'ok');
   assert.ok(!env.logs.slice(before).some(l => l.includes('新しい申し込みがありました')), '1件ずつは送らない');
   // 20時台でなければ送らない
@@ -344,7 +359,80 @@ test('まとめ通知：設定がまとめてのときは1件ずつ送らず、�
   assert.ok(sent && sent.includes('まとめ組') && sent.includes('現在：参加確定'), sent);
   // 同じ日はもう送らない
   assert.strictEqual(G.sendDigestIfDue_(new CtxDate(shifted.getTime() + 600e3)), false);
-  conf.data = conf.data.filter(x => x[0] !== '新しい申し込みの通知' && x[0] !== 'まとめて送る時刻（時）');
+  dropRows(conf, x => x[0] === '新しい申し込みの通知' || x[0] === 'まとめて送る時刻（時）');
+});
+
+test('ランク：隣り合う2つまで（並びは直す）', () => {
+  const r = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'ランク組', p1: 'ら 一', p2: 'ら 二', rank: 'ba' })));
+  assert.strictEqual(r.result, 'ok');
+  assert.strictEqual(rowOf(r.id)[10], 'AB');
+  assert.ok(r.snapshot.me.entries[open.id].some(e => e.id === r.id && e.rank === 'AB' && e.p1 === 'ら 一' && e.p1s === 'ら'));
+  ['AC', 'ABC', 'E'].forEach(rank => {
+    const bad = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'だめ', p1: 'だ 一', p2: 'だ 二', rank })));
+    assert.strictEqual(bad.result, 'invalid', rank);
+  });
+});
+
+test('キャンセル料：振込先と期限を本人に送り、運営がシートで取消にしても同じく判定・通知', () => {
+  conf.data.push(['振込先（キャンセル料）', 'テスト銀行 本店 普通 1234567 ベアーズカップ'], ['キャンセル料の支払い期限（日）', '7']);
+  // 開催日まで7日を切っている大会（受付終了）のミックスに、手入力で参加確定を1組
+  const m = G.addManualEntry(names({ tid: closed.id, route: '電話・SMS', event: 'mix', team: 'シート組', p1: 'し 一', p2: 'し 二', rank: 'C', tel: '0312345678' }));
+  assert.strictEqual(m.result, 'ok', JSON.stringify(m));
+  const id = /申込ID (A\d+)/.exec(m.message)[1];
+  const sh = env.sheets['申込一覧'];
+  const rowNo = sh.data.findIndex(x => x[0] === id) + 1;
+  sh.data[rowNo - 1][11] = '取消';   // 運営が手で変えた
+  const before = env.logs.length;
+  const range = { getSheet: () => ({ getName: () => '申込一覧' }), getNumRows: () => 1, getNumColumns: () => 1, getColumn: () => 12, getRow: () => rowNo };
+  G.onSheetEdit({ range, value: '取消', oldValue: '参加確定' });
+  const row = rowOf(id);
+  assert.strictEqual(row[13], 'あり');
+  assert.ok(row[15] instanceof CtxDate && row[19] instanceof CtxDate, '連絡日・取消日時');
+  const admin = env.logs.slice(before).join('\n');
+  assert.ok(admin.includes('スプレッドシートで「取消」に変更') && admin.includes('LINEで申し込んでいない方'), admin);
+
+  // LINEの申し込み（dev-user-1・参加確定）を本人が取り消す → 振込先と期限
+  const a = call(Object.assign({ action: 'apply', tid: open.id }, dev, form({ team: '料金組', p1: 'りょ 一', p2: 'りょ 二' })));
+  assert.strictEqual(a.result, 'ok');
+  const cnl = call(Object.assign({ action: 'cancel', id: a.id }, dev));
+  assert.strictEqual(cnl.fee, false, '開催日まで7日より前は無料');
+
+  // 催促：期限（7日）を過ぎたら、本人（ここではLINEなし）と運営へ。支払い済みにすると止まる
+  row[15] = new CtxDate(Date.now() - 8 * 864e5);
+  const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
+  conf.data.push(['キャンセル料の催促を送る時刻（時）', String(hour)]);
+  delete env.props.FEE_REMIND_DAY;
+  const b2 = env.logs.length;
+  assert.strictEqual(G.sendFeeRemindersIfDue_(new CtxDate()), 1);
+  const rep = env.logs.slice(b2).join('\n');
+  assert.ok(rep.includes('未払い') && rep.includes(id) && rep.includes('ご本人への連絡をお願いします'), rep);
+  assert.ok(Date.now() - rowOf(id)[15].getTime() < 60e3, '連絡日を今にする');
+  assert.strictEqual(G.sendFeeRemindersIfDue_(new CtxDate()), 0, '同じ日は1回だけ');
+  row[15] = new CtxDate(Date.now() - 8 * 864e5);
+  row[14] = true;   // 支払い済み
+  delete env.props.FEE_REMIND_DAY;
+  assert.strictEqual(G.sendFeeRemindersIfDue_(new CtxDate()), 0, '支払い済みは催促しない');
+  dropRows(conf, x => ['振込先（キャンセル料）', 'キャンセル料の支払い期限（日）', 'キャンセル料の催促を送る時刻（時）'].includes(x[0]));
+  sh.deleteRow(sh.data.findIndex(x => x[0] === id) + 1);
+  dropRows(env.sheets['変更履歴'], x => x[1] === id);
+});
+
+test('キャンセル料：LINEの人には振込先・期限・ほかの支払い方法の案内が届く', () => {
+  conf.data.push(['振込先（キャンセル料）', 'テスト銀行 本店 普通 1234567']);
+  const before = env.logs.length;
+  // TEST-007 は締切後の参加確定だが、前のテストで取り消し済み。dev-user-1 で受付終了の大会のミックスに新しく作る
+  const sh = env.sheets['申込一覧'];
+  const m = G.addManualEntry(names({ tid: closed.id, route: 'LINE', event: 'mix', team: 'ライン組', p1: 'ら 太', p2: 'ら 花', rank: 'C', tel: '0312345678' }));
+  const id = /申込ID (A\d+)/.exec(m.message)[1];
+  env.sheets['非公開'].data.push([id, 'dev-user-1', 'tok-' + id]);
+  const r = call(Object.assign({ action: 'cancel', id }, dev));
+  assert.strictEqual(r.fee, true);
+  const user = env.logs.slice(before).find(l => l.includes('参加者') && l.includes('お申し込みを取り消しました'));
+  assert.ok(user && user.includes('テスト銀行') && user.includes('までに、下記へお振り込みください') && user.includes('銀行振込以外'), user);
+  dropRows(conf, x => x[0] === '振込先（キャンセル料）');
+  sh.deleteRow(sh.data.findIndex(x => x[0] === id) + 1);
+  dropRows(env.sheets['非公開'], x => x[0] === id);
+  dropRows(env.sheets['変更履歴'], x => x[1] === id);
 });
 
 test('長い通知は5,000文字以内に分ける', () => {

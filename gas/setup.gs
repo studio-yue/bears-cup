@@ -17,12 +17,13 @@ const TOURNAMENT_HEADERS = [
   '女子 参加確定', '女子 キャンセル待ち', 'ミックス 参加確定', 'ミックス キャンセル待ち',
   '会場（いつもと違う回だけ）', '公開',
 ];
+// A〜Y は GAS が読み書きする列、Z（待ち順）は数式。ブロック・順位は運営が入れる（組み合わせ表・前回の成績に使う）
 const ENTRY_HEADERS = [
-  '申込ID', '受付日時', '開催日', '種目', 'チーム名', '選手1', '選手2', '電話番号',
-  '申告ランク', '決定ランク', '成績', '状態', 'キャンセル待ち登録日時', 'キャンセル料',
-  '重複の疑い', '名前重複', '最終変更日時', '取消日時', '申込経路', 'LINE表示名', '待ち順', 'メールアドレス',
+  '申込ID', '受付日時', '開催日', '種目', 'チーム名', '選手1 姓', '選手1 名', '選手2 姓', '選手2 名', '電話番号',
+  '申告ランク', '状態', 'キャンセル待ち登録日時', 'キャンセル料', 'キャンセル料支払い済み', 'キャンセル料の連絡日',
+  '重複の疑い', '名前重複', '最終変更日時', '取消日時', '申込経路', 'LINE表示名', 'メールアドレス', 'ブロック', '順位', '待ち順',
 ];
-const SAVED_HEADERS     = ['LINEユーザーID', '種目', 'チーム名', '選手1', '選手2', 'ランク', '電話番号', '更新日時'];
+const SAVED_HEADERS     = ['LINEユーザーID', '種目', 'チーム名', '選手1 姓', '選手1 名', '選手2 姓', '選手2 名', 'ランク', '電話番号', '更新日時'];
 const HISTORY_HEADERS   = ['日時', '申込ID', '変更者（LINE表示名）', '項目', '変更前', '変更後'];
 const PRIVATE_HEADERS   = ['申込ID', 'LINEユーザーID', '変更用トークン'];
 // Webhook（join イベント）で届いたIDを記録するだけのタブ。署名を確かめられないため、設定タブへは自動で入れない
@@ -36,6 +37,8 @@ const SHEET_ORDER = ['大会', '申込一覧', '大会別ビュー', '選手履�
 
 const EVENTS   = ['女子ダブルス', 'ミックスダブルス'];
 const RANKS    = ['A', 'B', 'C', 'D'];
+// 申告ランク：1つ、または隣り合う2つ（あいだの実力の人向け）
+const RANK_OPTIONS = ['A', 'AB', 'B', 'BC', 'C', 'CD', 'D'];
 const STATUSES = ['参加確定', 'キャンセル待ち', '取消'];
 const ROUTES   = ['LINE', 'メール', '電話・SMS', '会場'];
 const NOTIFY_MODES = ['1件ずつ', '1日1回まとめて'];
@@ -47,6 +50,9 @@ const SETTING_ROWS = [
   ['新しい申し込みの通知', '1件ずつ', '1件ずつ／1日1回まとめて（変更・取り消しの通知は常に1件ずつ）'],
   ['残り枠を数で見せる基準（組）', '10', '残りがこの数以下になったら「残り◯組」と表示。多いあいだは「受付中」だけ'],
   ['サイトのURL', 'https://studio-yue.github.io/bears-cup/', 'LINEで送る変更用URLの元。本番に移るときに差し替える'],
+  ['振込先（キャンセル料）', '', 'キャンセル料がかかったとき、LINEでご本人に送る振込先（銀行名・支店・種類・口座番号・名義）。セルの中で改行してよい'],
+  ['キャンセル料の支払い期限（日）', '7', '取り消しの連絡・催促から何日以内に払ってもらうか。過ぎても払われていなければ、この日数おきに催促する'],
+  ['キャンセル料の催促を送る時刻（時）', '10', '催促（ご本人へ）と未払いの報告（運営へ）を送る時（0〜23）'],
   ['まとめて送る時刻（時）', '20', '「1日1回まとめて」のとき、この時（0〜23）に前回からの新しい申し込みを1通にまとめて送る'],
   ['メールの申込フォームのURL', '', 'メニュー「フォームを作る」で自動で入る。サイトの「メールで申し込む」のリンク先'],
   ['お問い合わせフォームのURL', '', 'メニュー「フォームを作る」で自動で入る。サイトの「お問い合わせフォームへ」のリンク先'],
@@ -62,7 +68,7 @@ const SETTING_ROWS = [
   ['参加費', '1チーム 2,400円（会場で当日払い）', 'サイトに表示する文'],
   ['参加費（円）', '2400', 'キャンセル料の計算とLINEの文面に使う数字'],
   ['使用球', 'ニッタク 3スター クリーンボール', ''],
-  ['キャンセル規定', '申込締切（開催日の1週間前）を過ぎてからのキャンセルは、参加費の100%のキャンセル料がかかります', ''],
+  ['キャンセル規定', '開催日の6日前から当日まで（開催日を含めて7日以内）のキャンセルは、参加費の100%のキャンセル料がかかります', ''],
   ['注意事項', '競技場内外での事故・盗難・紛失等については一切責任を負いかねます', ''],
 ];
 
@@ -78,6 +84,8 @@ const COLORS = {
   headText:  '#FFFFFF',
   headAuto:  '#8A8A86',  // 見出し（自動で入る列：触らない）
   cancel:    '#EEEEEA',  // 取消
+  feeDue:    '#F9D3D3',  // キャンセル料が未払い
+  feeText:   '#C62828',
   cancelTxt: '#8A8A86',
   dup:       '#FDE2E2',  // 重複の疑い
   nameDup:   '#FFE9D6',  // 名前重複
@@ -125,7 +133,7 @@ function setupSpreadsheet() {
     ...buildEntries_(sh['申込一覧'], isNew('申込一覧')),
     ...buildView_(sh['大会別ビュー'], isNew('大会別ビュー')),
     ...buildPlayer_(sh['選手履歴'], isNew('選手履歴')),
-    ...buildSimple_(sh['保存内容'], SAVED_HEADERS, [160, 120, 140, 120, 120, 60, 130, 150], isNew('保存内容')),
+    ...buildSimple_(sh['保存内容'], SAVED_HEADERS, [160, 120, 140, 70, 70, 70, 70, 60, 130, 150], isNew('保存内容')),
     ...buildSimple_(sh['変更履歴'], HISTORY_HEADERS, [150, 90, 150, 100, 180, 180], isNew('変更履歴')),
     ...buildSimple_(sh['非公開'], PRIVATE_HEADERS, [90, 260, 300], isNew('非公開')),
     ...buildSimple_(sh['通知先の候補'], CANDIDATE_HEADERS, [150, 90, 320, 360], isNew('通知先の候補')),
@@ -133,8 +141,8 @@ function setupSpreadsheet() {
   ];
 
   // 日付・日時の表示形式
-  sh['保存内容'].getRange('H2:H').setNumberFormat('yyyy/mm/dd hh:mm');
-  sh['保存内容'].getRange('G2:G').setNumberFormat('@');
+  sh['保存内容'].getRange('J2:J').setNumberFormat('yyyy/mm/dd hh:mm');
+  sh['保存内容'].getRange('I2:I').setNumberFormat('@');
   sh['変更履歴'].getRange('A2:A').setNumberFormat('yyyy/mm/dd hh:mm');
   sh['通知先の候補'].getRange('A2:A').setNumberFormat('yyyy/mm/dd hh:mm');
   sh['通知先の候補'].getRange('A1').setNote(
@@ -216,49 +224,53 @@ function buildTournaments_(sh, isNew) {
 function buildEntries_(sh, isNew) {
   const p = ensureHeaders_(sh, ENTRY_HEADERS);
   if (p.length) return p;
-  // 運営が手で変えてよい列：決定ランク・成績・状態
-  styleHeader_(sh, ENTRY_HEADERS.length, [10, 11, 12]);
-  sh.getRange('U1').setFormula(
+  // 運営が手で変えてよい列：状態・キャンセル料・支払い済み・ブロック・順位
+  styleHeader_(sh, ENTRY_HEADERS.length, [12, 14, 15, 24, 25]);
+  sh.getRange('Z1').setFormula(
     '={"待ち順"; ARRAYFORMULA(IF(L2:L<>"キャンセル待ち",, ' +
     'COUNTIFS(C2:C, C2:C, D2:D, D2:D, L2:L, "キャンセル待ち", M2:M, "<"&M2:M) + 1))}');
 
   sh.getRange('B2:B').setNumberFormat('yyyy/mm/dd hh:mm');
   sh.getRange('C2:C').setNumberFormat('yyyy/mm/dd');
-  sh.getRange('H2:H').setNumberFormat('@');  // 電話番号の先頭の0が消えないように文字列
+  sh.getRange('J2:J').setNumberFormat('@');  // 電話番号の先頭の0が消えないように文字列
   sh.getRange('M2:M').setNumberFormat('yyyy/mm/dd hh:mm');
-  sh.getRange('Q2:R').setNumberFormat('yyyy/mm/dd hh:mm');
+  sh.getRange('P2:P').setNumberFormat('yyyy/mm/dd hh:mm');
+  sh.getRange('S2:T').setNumberFormat('yyyy/mm/dd hh:mm');
+  sh.getRange('N2:N').setFontColor(COLORS.feeText).setFontWeight('bold');   // キャンセル料「あり」を目立たせる
 
   const list = (range, values, help) => sh.getRange(range).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(values, true).setAllowInvalid(false).setHelpText(help).build());
   list('D2:D', EVENTS, '種目');
-  list('I2:I', RANKS, '参加者が申告したランク');
-  list('J2:J', RANKS, '運営が決めるランク。空欄なら申告ランクと同じ扱い');
-  list('L2:L', STATUSES, '繰り上げるときは「参加確定」に変えて、ご本人に連絡');
-  list('N2:N', ['あり'], '受付終了後に参加確定を取り消した行');
-  list('S2:S', ROUTES, '申し込みの経路');
-  sh.getRange('O2:P').setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+  list('K2:K', RANK_OPTIONS, '参加者が申告したランク（AB は A と B のあいだ）');
+  list('L2:L', STATUSES, '繰り上げるときは「参加確定」に変えて、ご本人に連絡。「取消」にすると、キャンセル料の判定と通知が自動で行われます');
+  list('N2:N', ['あり'], '開催日を含めて7日以内に参加確定を取り消した行（自動で入ります）');
+  list('U2:U', ROUTES, '申し込みの経路');
+  const check = range => sh.getRange(range).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
+  check('O2:O');
+  check('Q2:R');
+  sh.getRange('O1').setNote('キャンセル料の入金を確かめたらチェック。チェックがないあいだは、7日おきにご本人へ催促が自動で届き、運営にも報告が届きます');
 
   // 色分け（上のルールほど優先）
-  const body = sh.getRange('A2:V');
+  const body = sh.getRange('A2:Z');
   const rule = (formula, bg, color) => {
     const b = SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(formula).setBackground(bg);
     if (color) b.setFontColor(color);
     return b.setRanges([body]).build();
   };
   sh.setConditionalFormatRules([
+    rule('=AND($N2="あり", $O2<>TRUE)', COLORS.feeDue),
     rule('=$L2="取消"', COLORS.cancel, COLORS.cancelTxt),
-    rule('=$O2=TRUE', COLORS.dup),
-    rule('=$P2=TRUE', COLORS.nameDup),
+    rule('=$Q2=TRUE', COLORS.dup),
+    rule('=$R2=TRUE', COLORS.nameDup),
     rule('=$L2="キャンセル待ち"', COLORS.wait),
-    rule('=$Q2<>""', COLORS.changed),
+    rule('=$S2<>""', COLORS.changed),
   ]);
 
-  if (isNew) widths_(sh, [80, 120, 90, 120, 130, 110, 110, 110, 70, 70, 80, 100, 130, 70, 80, 70, 120, 120, 80, 120, 60, 200]);
-  else if (sh.getColumnWidth(22) < 150) sh.setColumnWidth(22, 200);   // あとから足したメールアドレスの列
+  if (isNew) widths_(sh, [80, 120, 90, 120, 130, 70, 70, 70, 70, 110, 70, 100, 130, 80, 90, 120, 80, 70, 120, 120, 80, 120, 200, 60, 50, 60]);
   sh.setFrozenRows(1);
   sh.setFrozenColumns(1);
   sh.getRange('A1').setNote('行の特定は申込IDで行うので、並べ替えや絞り込みをしても大丈夫。列の順番は変えない');
-  protectRange_(sh, 'U1:U', '自動で計算する列');
+  protectRange_(sh, 'Z1:Z', '自動で計算する列');
   return [];
 }
 
@@ -289,17 +301,18 @@ function buildView_(sh, isNew) {
     'IF($B$2="ミックスダブルス", VLOOKUP($B$1, 大会!A:F, 6, FALSE), ' +
     'VLOOKUP($B$1, 大会!A:F, 5, FALSE) + VLOOKUP($B$1, 大会!A:F, 6, FALSE)))))');
 
-  const cols = ['申込ID', '受付日時', '種目', 'チーム名', '選手1', '選手2', '申告ランク', '決定ランク', '状態', '待ち順', '電話番号', '重複の疑い', '名前重複', '申込経路'];
+  const cols = ['申込ID', '受付日時', '種目', 'チーム名', '選手1', '選手2', '申告ランク', '状態', '待ち順', '電話番号', '重複の疑い', '名前重複', '申込経路', 'キャンセル料'];
   sh.getRange(5, 1, 1, cols.length).setValues([cols]);
   styleHeader_(sh, cols.length, cols.map((_, i) => i + 1), 5);
-  // 申込一覧の列番号：A=1 … U=21
-  const pick = '{申込一覧!A2:A, 申込一覧!B2:B, 申込一覧!D2:D, 申込一覧!E2:E, 申込一覧!F2:F, 申込一覧!G2:G, 申込一覧!I2:I, 申込一覧!J2:J, 申込一覧!L2:L, 申込一覧!U2:U, 申込一覧!H2:H, 申込一覧!O2:O, 申込一覧!P2:P, 申込一覧!S2:S}';
+  // 申込一覧の列：A=申込ID … Z=待ち順（setup.gs の ENTRY_HEADERS）
+  const pick = 'ARRAYFORMULA({申込一覧!A2:A, 申込一覧!B2:B, 申込一覧!D2:D, 申込一覧!E2:E, TRIM(申込一覧!F2:F&" "&申込一覧!G2:G), TRIM(申込一覧!H2:H&" "&申込一覧!I2:I), ' +
+    '申込一覧!K2:K, 申込一覧!L2:L, 申込一覧!Z2:Z, 申込一覧!J2:J, 申込一覧!Q2:Q, 申込一覧!R2:R, 申込一覧!U2:U, 申込一覧!N2:N})';
   const stCond = 'IF($B$3="すべて", 申込一覧!A2:A<>"", IF($B$3="取消以外", 申込一覧!L2:L<>"取消", 申込一覧!L2:L=$B$3))';
   sh.getRange('A6').setFormula(
-    `=IF($B$1="", "開催日を選んでください", IFERROR(SORT(FILTER(${pick}, 申込一覧!C2:C=$B$1, ${evCond}, ${stCond}), 3, TRUE, 9, FALSE, 2, TRUE), "該当する申し込みはありません"))`);
+    `=IF($B$1="", "開催日を選んでください", IFERROR(SORT(FILTER(${pick}, 申込一覧!C2:C=$B$1, ${evCond}, ${stCond}), 3, TRUE, 8, FALSE, 2, TRUE), "該当する申し込みはありません"))`);
   sh.getRange('B6:B').setNumberFormat('yyyy/mm/dd hh:mm');
   sh.getRange('K6:K').setNumberFormat('@');
-  if (isNew) widths_(sh, [80, 120, 120, 130, 110, 110, 70, 70, 100, 60, 110, 80, 70, 80]);
+  if (isNew) widths_(sh, [80, 120, 120, 130, 110, 110, 70, 100, 60, 110, 80, 70, 80, 80]);
   sh.setFrozenRows(5);
   return [];
 }
@@ -310,15 +323,15 @@ function buildPlayer_(sh, isNew) {
   sh.clear();
   sh.getRange('A1').setValue('選手名').setFontWeight('bold');
   sh.getRange('B1').setValue(keep).setBackground(COLORS.inputBg);
-  sh.getRange('C1').setValue('← 名前を入れると、その選手の出場記録が出ます（空白・全角半角・大文字小文字は区別しない）').setFontColor(COLORS.headAuto);
-  const cols = ['開催日', '種目', 'チーム名', '選手1', '選手2', '申告ランク', '決定ランク', '成績', '状態'];
+  sh.getRange('C1').setValue('← 名前（姓と名）を入れると、その選手の出場記録が出ます（空白・全角半角・大文字小文字は区別しない）').setFontColor(COLORS.headAuto);
+  const cols = ['開催日', '種目', 'チーム名', '選手1', '選手2', '申告ランク', 'ブロック', '順位', '状態'];
   sh.getRange(3, 1, 1, cols.length).setValues([cols]);
   styleHeader_(sh, cols.length, cols.map((_, i) => i + 1), 3);
   const norm = r => `LOWER(REGEXREPLACE(${r}, "[\\s　]", ""))`;
   const key = norm('$B$1');
   sh.getRange('A4').setFormula(
-    `=IF($B$1="",, IFERROR(SORT(FILTER({申込一覧!C2:C, 申込一覧!D2:D, 申込一覧!E2:E, 申込一覧!F2:F, 申込一覧!G2:G, 申込一覧!I2:I, 申込一覧!J2:J, 申込一覧!K2:K, 申込一覧!L2:L}, ` +
-    `(${norm('申込一覧!F2:F')}=${key}) + (${norm('申込一覧!G2:G')}=${key})), 1, FALSE), "出場記録はありません"))`);
+    `=IF($B$1="",, IFERROR(SORT(FILTER(ARRAYFORMULA({申込一覧!C2:C, 申込一覧!D2:D, 申込一覧!E2:E, TRIM(申込一覧!F2:F&" "&申込一覧!G2:G), TRIM(申込一覧!H2:H&" "&申込一覧!I2:I), 申込一覧!K2:K, 申込一覧!X2:X, 申込一覧!Y2:Y, 申込一覧!L2:L}), ` +
+    `ARRAYFORMULA((${norm('申込一覧!F2:F&申込一覧!G2:G')}=${key}) + (${norm('申込一覧!H2:H&申込一覧!I2:I')}=${key}))), 1, FALSE), "出場記録はありません"))`);
   sh.getRange('A4:A').setNumberFormat('yyyy/mm/dd');
   if (isNew) widths_(sh, [100, 120, 130, 110, 110, 70, 70, 100, 100]);
   sh.setFrozenRows(3);
@@ -396,20 +409,26 @@ function seedDemoData() {
   // テスト用の大会の目印：開催日のセルのメモ（「テスト用データを消す」はこのメモで見分ける）
   tour.getRange(tRow, 1, 2, 1).setNotes([[DEMO_NOTE], [DEMO_NOTE]]);
 
-  // 申込ID, 受付日時, 開催日, 種目, チーム名, 選手1, 選手2, 電話番号, 申告ランク, 決定ランク, 成績, 状態, 待ち登録日時, キャンセル料, 重複の疑い, 名前重複, 最終変更日時, 取消日時, 経路, LINE表示名
+  // 申込ID, 受付日時, 開催日, 種目, チーム名, 選手1 姓・名, 選手2 姓・名, 電話番号, 申告ランク, 状態, 待ち登録日時,
+  // キャンセル料, 支払い済み, 連絡日, 重複の疑い, 名前重複, 最終変更日時, 取消日時, 経路, LINE表示名, メール, ブロック, 順位
   const W = '女子ダブルス', M = 'ミックスダブルス';
+  const r = (id, a, t, ev, team, n1, n2, tel, rank, st, waitAt, changed, cancel, route, line, fee) => {
+    const [s1, g1] = n1.split(' '), [s2, g2] = n2.split(' ');
+    return [id, a, t, ev, team, s1, g1, s2, g2, tel, rank, st, waitAt, fee ? 'あり' : '', false, fee ? cancel : '',
+      false, false, changed, cancel, route, line, '', '', ''];
+  };
   const rows = [
-    ['TEST-001', at(-6, 10, 12), open,   W, 'チームたなか',   '田中 由美', '伊藤 恵',   '09011110001', 'B', '', '', '参加確定',       '',            '', false, false, '',            '', 'LINE',      'テストユーザー1'],
-    ['TEST-002', at(-5, 21, 40), open,   W, 'ベアーズA',      '高橋 美咲', '山田 花子', '09011110002', 'C', '', '', '参加確定',       '',            '', false, false, '',            '', 'LINE',      'テストユーザー2'],
-    ['TEST-003', at(-4, 9, 5),   open,   W, 'ラリーズ',       '中村 早苗', '森 由紀',   '09011110003', 'C', 'B', '', '参加確定',      '',            '', false, false, '',            '', '電話・SMS', ''],
-    ['TEST-004', at(-3, 18, 0),  open,   W, 'ピンポンズ',     '小林 真理', '佐藤 恵子', '09011110004', 'D', '', '', 'キャンセル待ち', at(-3, 18, 0), '', false, false, '',            '', 'メール',    ''],
-    ['TEST-005', at(-6, 11, 30), open,   M, 'スマッシュ兄妹', '鈴木 一郎', '鈴木 和子', '09011110005', 'A', '', '', '参加確定',       '',            '', false, false, at(-2, 8, 15), '', 'LINE',      'テストユーザー1'],
-    ['TEST-006', at(-2, 20, 10), open,   M, 'やまもと',       '山本 健',   '山本 久美', '09011110006', 'B', '', '', '参加確定',       '',            '', false, false, '',            '', 'LINE',      'テストユーザー2'],
-    ['TEST-007', at(-20, 9, 0),  closed, W, 'チームたなか',   '田中 由美', '伊藤 恵',   '09011110001', 'B', '', '', '参加確定',       '',            '', false, false, '',            '', 'LINE',      'テストユーザー1'],
-    ['TEST-008', at(-15, 19, 0), closed, W, 'たなか2',        '田中 洋子', '吉田 幸',   '09011110001', 'C', '', '', 'キャンセル待ち', at(-15, 19, 0), '', false, false, '',           '', 'LINE',      'テストユーザー1'],
-    ['TEST-009', at(-18, 12, 0), closed, M, 'サーブ隊',       '渡辺 修',   '渡辺 文',   '09011110009', 'C', '', '', '取消',           '',            '', false, false, '',            at(-10, 9, 0), 'LINE', 'テストユーザー1'],
+    r('TEST-001', at(-6, 10, 12), open,   W, 'チームたなか',   '田中 由美', '伊藤 恵',   '09011110001', 'B',  '参加確定',       '',             '',            '', 'LINE',      'テストユーザー1'),
+    r('TEST-002', at(-5, 21, 40), open,   W, 'ベアーズA',      '高橋 美咲', '山田 花子', '09011110002', 'BC', '参加確定',       '',             '',            '', 'LINE',      'テストユーザー2'),
+    r('TEST-003', at(-4, 9, 5),   open,   W, 'ラリーズ',       '中村 早苗', '森 由紀',   '09011110003', 'C',  '参加確定',       '',             '',            '', '電話・SMS', ''),
+    r('TEST-004', at(-3, 18, 0),  open,   W, 'ピンポンズ',     '小林 真理', '佐藤 恵子', '09011110004', 'D',  'キャンセル待ち', at(-3, 18, 0),  '',            '', 'メール',    ''),
+    r('TEST-005', at(-6, 11, 30), open,   M, 'スマッシュ兄妹', '鈴木 一郎', '鈴木 和子', '09011110005', 'A',  '参加確定',       '',             at(-2, 8, 15), '', 'LINE',      'テストユーザー1'),
+    r('TEST-006', at(-2, 20, 10), open,   M, 'やまもと',       '山本 健',   '山本 久美', '09011110006', 'AB', '参加確定',       '',             '',            '', 'LINE',      'テストユーザー2'),
+    r('TEST-007', at(-20, 9, 0),  closed, W, 'チームたなか',   '田中 由美', '伊藤 恵',   '09011110001', 'B',  '参加確定',       '',             '',            '', 'LINE',      'テストユーザー1'),
+    r('TEST-008', at(-15, 19, 0), closed, W, 'たなか2',        '田中 洋子', '吉田 幸',   '09011110001', 'C',  'キャンセル待ち', at(-15, 19, 0), '',            '', 'LINE',      'テストユーザー1'),
+    r('TEST-009', at(-18, 12, 0), closed, M, 'サーブ隊',       '渡辺 修',   '渡辺 文',   '09011110009', 'C',  '取消',           '',             '',            at(-1, 9, 0), 'LINE', 'テストユーザー1', true),
   ];
-  entry.getRange(lastRowOf_(entry) + 1, 1, rows.length, 20).setValues(rows);
+  entry.getRange(lastRowOf_(entry) + 1, 1, rows.length, rows[0].length).setValues(rows);
 
   const owner = { 'TEST-001': 0, 'TEST-002': 1, 'TEST-005': 0, 'TEST-006': 1, 'TEST-007': 0, 'TEST-008': 0, 'TEST-009': 0 };
   const priv = ss.getSheetByName('非公開');
@@ -417,8 +436,8 @@ function seedDemoData() {
   priv.getRange(lastRowOf_(priv) + 1, 1, privRows.length, 3).setValues(privRows);
 
   const saved = ss.getSheetByName('保存内容');
-  saved.getRange(lastRowOf_(saved) + 1, 1, 1, 8)
-    .setValues([[DEV_USER_IDS[0], W, 'チームたなか', '田中 由美', '伊藤 恵', 'B', '09011110001', at(-6, 10, 13)]]);
+  saved.getRange(lastRowOf_(saved) + 1, 1, 1, 10)
+    .setValues([[DEV_USER_IDS[0], W, 'チームたなか', '田中', '由美', '伊藤', '恵', 'B', '09011110001', at(-6, 10, 13)]]);
 
   syncTourTabsQuiet_();
   ss.getSheetByName('大会別ビュー').getRange('B1').setValue(open);
