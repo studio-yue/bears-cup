@@ -29,6 +29,7 @@ function setupForms() {
   const entry = openForm_(props.getProperty(FORM_KEYS.entry)) || createEntryForm_(contact);
   props.setProperty(FORM_KEYS.entry, entry.getId());
   [entry, contact].forEach(publish_);
+  applyDoneMessages_(entry, contact);
 
   // トリガーは毎回作り直す（同じものが増えないように、先に消す）
   ScriptApp.getProjectTriggers()
@@ -53,6 +54,15 @@ function setupForms() {
     '',
     'このあと、手順書（GUIDE.md）の I-3 で「回答のコピーを送る」設定をオンにしてください。',
   ].join('\n'));
+}
+
+/* 送信後の画面の文。フォームにはボタンを置けないので、サイトのURL（設定タブ）を書いてリンクにする。
+   「フォームを作る」を実行するたびに入れ直す（サイトのURLを本番に変えたときも、これで追いつく） */
+function applyDoneMessages_(entry, contact) {
+  const site = confOnly_()['サイトのURL'] || 'https://studio-yue.github.io/bears-cup/';
+  const back = `\n\n▼ベアーズカップのサイトに戻る\n${site}`;
+  entry.setConfirmationMessage('お申し込みを受け付けました。入力したメールアドレスに申込内容の控えをお送りします。\n定員を超えていた場合は、キャンセル待ちとして運営からご連絡します。' + back);
+  contact.setConfirmationMessage('お問い合わせを受け付けました。運営からメールでお返事します。' + back);
 }
 
 function openForm_(id) {
@@ -83,7 +93,6 @@ function createEntryForm_(contact) {
     contact.getPublishedUrl(),
   ].join('\n'));
   collectEmail_(form);
-  form.setConfirmationMessage('お申し込みを受け付けました。入力したメールアドレスに申込内容の控えをお送りします。\n定員を超えていた場合は、キャンセル待ちとして運営からご連絡します。');
   form.setAllowResponseEdits(false);
   form.setLimitOneResponsePerUser(false);
   form.setShowLinkToRespondAgain(true);
@@ -138,7 +147,6 @@ function createContactForm_(ss) {
   const form = FormApp.create('ベアーズカップ お問い合わせ');
   form.setDescription('大会内容に関するご質問・メールで申し込んだ方の変更や取り消しは、こちらからご連絡ください。運営からメールでお返事します。');
   collectEmail_(form);
-  form.setConfirmationMessage('お問い合わせを受け付けました。運営からメールでお返事します。');
   form.addMultipleChoiceItem().setTitle('カテゴリ').setRequired(true).setChoiceValues(['大会について', 'その他']);
   form.addParagraphTextItem().setTitle('お問い合わせ内容').setRequired(true)
     .setHelpText('メールで申し込んだ方の変更・取り消しは、開催日・チーム名・代表者のお名前も書いてください');
