@@ -104,32 +104,31 @@ function buildTourTab_(ss, key, date) {
     .setFontColor(COLORS.headAuto);
 
   // 一覧：種目（女子 → ミックス）→ 状態（参加確定 → キャンセル待ち）→ 受付順（キャンセル待ちは待ち順）
-  const cols = ['申込ID', '受付日時', '種目', 'チーム名', '選手1', '選手2', '申告ランク', '状態', '待ち順', '電話番号', '重複の疑い', '名前重複', '申込経路', 'メールアドレス'];
+  const cols = ['申込ID', '受付日時', '種目', 'チーム名', '選手1 姓', '選手1 名', '選手2 姓', '選手2 名', '申告ランク', '状態', '待ち順', '電話番号', '重複の疑い', '名前重複', '申込経路', 'メールアドレス'];
   const HEAD = 8;
   sh.getRange(HEAD, 1, 1, cols.length).setValues([cols]);
   styleHeader_(sh, cols.length, [], HEAD);
   // 申込一覧の列：A=申込ID … Z=待ち順（setup.gs の ENTRY_HEADERS）
   const c = l => `${E}!${l}2:${l}`;
-  const fullCol = (s, g) => `TRIM(${c(s)}&" "&${c(g)})`;
-  const pick = `ARRAYFORMULA({${[c('A'), c('B'), c('D'), c('E'), fullCol('F', 'G'), fullCol('H', 'I'), c('K'), c('L'), c('Z'), c('J'), c('Q'), c('R'), c('U'), c('W')].join(', ')}, ` +
+  const pick = `ARRAYFORMULA({${[c('A'), c('B'), c('D'), c('E'), c('F'), c('G'), c('H'), c('I'), c('K'), c('L'), c('Z'), c('J'), c('Q'), c('R'), c('U'), c('W')].join(', ')}, ` +
     `IF(${c('D')}="${EVENTS[0]}", 1, 2), IF(${c('L')}="参加確定", 1, 2), IF(${c('L')}="キャンセル待ち", ${c('Z')}, ${c('B')})})`;
   const n = cols.length;
   sh.getRange(HEAD + 1, 1).setFormula(
     `=IFERROR(CHOOSECOLS(SORT(FILTER(${pick}, ${c('C')}=${D}, ${c('L')}<>"取消", ${c('A')}<>""), ${n + 1}, TRUE, ${n + 2}, TRUE, ${n + 3}, TRUE), ` +
     `SEQUENCE(1, ${n})), "まだ申し込みはありません")`);
   sh.getRange(`B${HEAD + 1}:B`).setNumberFormat('yyyy/mm/dd hh:mm');
-  sh.getRange(`J${HEAD + 1}:J`).setNumberFormat('@');
+  sh.getRange(`L${HEAD + 1}:L`).setNumberFormat('@');
 
   // 色分け（申込一覧と同じ色）
-  const body = sh.getRange(`A${HEAD + 1}:N`);
+  const body = sh.getRange(`A${HEAD + 1}:P`);
   const rule = (f, bg) => SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(f).setBackground(bg).setRanges([body]).build();
   sh.setConditionalFormatRules([
-    rule(`=$K${HEAD + 1}=TRUE`, COLORS.dup),
-    rule(`=$L${HEAD + 1}=TRUE`, COLORS.nameDup),
-    rule(`=$H${HEAD + 1}="キャンセル待ち"`, COLORS.wait),
+    rule(`=$M${HEAD + 1}=TRUE`, COLORS.dup),
+    rule(`=$N${HEAD + 1}=TRUE`, COLORS.nameDup),
+    rule(`=$J${HEAD + 1}="キャンセル待ち"`, COLORS.wait),
   ]);
 
-  widths_(sh, [80, 120, 120, 130, 110, 110, 70, 100, 60, 110, 80, 70, 80, 200]);
+  widths_(sh, [80, 120, 120, 130, 70, 70, 70, 70, 70, 100, 60, 110, 80, 70, 80, 200]);
   sh.setFrozenRows(HEAD);
   sh.protect().setDescription('表示用のタブ。直すときは「申込一覧」で').setWarningOnly(true);
   return sh;

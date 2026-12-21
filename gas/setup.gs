@@ -301,18 +301,18 @@ function buildView_(sh, isNew) {
     'IF($B$2="ミックスダブルス", VLOOKUP($B$1, 大会!A:F, 6, FALSE), ' +
     'VLOOKUP($B$1, 大会!A:F, 5, FALSE) + VLOOKUP($B$1, 大会!A:F, 6, FALSE)))))');
 
-  const cols = ['申込ID', '受付日時', '種目', 'チーム名', '選手1', '選手2', '申告ランク', '状態', '待ち順', '電話番号', '重複の疑い', '名前重複', '申込経路', 'キャンセル料'];
+  const cols = ['申込ID', '受付日時', '種目', 'チーム名', '選手1 姓', '選手1 名', '選手2 姓', '選手2 名', '申告ランク', '状態', '待ち順', '電話番号', '重複の疑い', '名前重複', '申込経路', 'キャンセル料'];
   sh.getRange(5, 1, 1, cols.length).setValues([cols]);
   styleHeader_(sh, cols.length, cols.map((_, i) => i + 1), 5);
   // 申込一覧の列：A=申込ID … Z=待ち順（setup.gs の ENTRY_HEADERS）
-  const pick = 'ARRAYFORMULA({申込一覧!A2:A, 申込一覧!B2:B, 申込一覧!D2:D, 申込一覧!E2:E, TRIM(申込一覧!F2:F&" "&申込一覧!G2:G), TRIM(申込一覧!H2:H&" "&申込一覧!I2:I), ' +
+  const pick = 'ARRAYFORMULA({申込一覧!A2:A, 申込一覧!B2:B, 申込一覧!D2:D, 申込一覧!E2:E, 申込一覧!F2:F, 申込一覧!G2:G, 申込一覧!H2:H, 申込一覧!I2:I, ' +
     '申込一覧!K2:K, 申込一覧!L2:L, 申込一覧!Z2:Z, 申込一覧!J2:J, 申込一覧!Q2:Q, 申込一覧!R2:R, 申込一覧!U2:U, 申込一覧!N2:N})';
   const stCond = 'IF($B$3="すべて", 申込一覧!A2:A<>"", IF($B$3="取消以外", 申込一覧!L2:L<>"取消", 申込一覧!L2:L=$B$3))';
   sh.getRange('A6').setFormula(
-    `=IF($B$1="", "開催日を選んでください", IFERROR(SORT(FILTER(${pick}, 申込一覧!C2:C=$B$1, ${evCond}, ${stCond}), 3, TRUE, 8, FALSE, 2, TRUE), "該当する申し込みはありません"))`);
+    `=IF($B$1="", "開催日を選んでください", IFERROR(SORT(FILTER(${pick}, 申込一覧!C2:C=$B$1, ${evCond}, ${stCond}), 3, TRUE, 10, FALSE, 2, TRUE), "該当する申し込みはありません"))`);
   sh.getRange('B6:B').setNumberFormat('yyyy/mm/dd hh:mm');
-  sh.getRange('K6:K').setNumberFormat('@');
-  if (isNew) widths_(sh, [80, 120, 120, 130, 110, 110, 70, 100, 60, 110, 80, 70, 80, 80]);
+  sh.getRange('L6:L').setNumberFormat('@');
+  widths_(sh, [80, 120, 120, 130, 70, 70, 70, 70, 70, 100, 60, 110, 80, 70, 80, 80]);
   sh.setFrozenRows(5);
   return [];
 }
@@ -324,16 +324,16 @@ function buildPlayer_(sh, isNew) {
   sh.getRange('A1').setValue('選手名').setFontWeight('bold');
   sh.getRange('B1').setValue(keep).setBackground(COLORS.inputBg);
   sh.getRange('C1').setValue('← 名前（姓と名）を入れると、その選手の出場記録が出ます（空白・全角半角・大文字小文字は区別しない）').setFontColor(COLORS.headAuto);
-  const cols = ['開催日', '種目', 'チーム名', '選手1', '選手2', '申告ランク', 'ブロック', '順位', '状態'];
+  const cols = ['開催日', '種目', 'チーム名', '選手1 姓', '選手1 名', '選手2 姓', '選手2 名', '申告ランク', 'ブロック', '順位', '状態'];
   sh.getRange(3, 1, 1, cols.length).setValues([cols]);
   styleHeader_(sh, cols.length, cols.map((_, i) => i + 1), 3);
   const norm = r => `LOWER(REGEXREPLACE(${r}, "[\\s　]", ""))`;
   const key = norm('$B$1');
   sh.getRange('A4').setFormula(
-    `=IF($B$1="",, IFERROR(SORT(FILTER(ARRAYFORMULA({申込一覧!C2:C, 申込一覧!D2:D, 申込一覧!E2:E, TRIM(申込一覧!F2:F&" "&申込一覧!G2:G), TRIM(申込一覧!H2:H&" "&申込一覧!I2:I), 申込一覧!K2:K, 申込一覧!X2:X, 申込一覧!Y2:Y, 申込一覧!L2:L}), ` +
+    `=IF($B$1="",, IFERROR(SORT(FILTER(ARRAYFORMULA({申込一覧!C2:C, 申込一覧!D2:D, 申込一覧!E2:E, 申込一覧!F2:F, 申込一覧!G2:G, 申込一覧!H2:H, 申込一覧!I2:I, 申込一覧!K2:K, 申込一覧!X2:X, 申込一覧!Y2:Y, 申込一覧!L2:L}), ` +
     `ARRAYFORMULA((${norm('申込一覧!F2:F&申込一覧!G2:G')}=${key}) + (${norm('申込一覧!H2:H&申込一覧!I2:I')}=${key}))), 1, FALSE), "出場記録はありません"))`);
   sh.getRange('A4:A').setNumberFormat('yyyy/mm/dd');
-  if (isNew) widths_(sh, [100, 120, 130, 110, 110, 70, 70, 100, 100]);
+  widths_(sh, [100, 120, 130, 70, 70, 70, 70, 70, 70, 60, 100]);
   sh.setFrozenRows(3);
   return [];
 }
