@@ -91,6 +91,7 @@ function onOpen() {
     .createMenu('ベアーズカップ')
     .addItem('申し込みを手入力で追加', 'openManualEntry')
     .addItem('メールの申込フォームの大会を今すぐ更新', 'refreshEntryFormMenu')
+    .addItem('大会ごとのタブを作り直す', 'rebuildTourTabs')
     .addSeparator()
     .addItem('初期設定', 'setupSpreadsheet')
     .addItem('フォームを作る', 'setupForms')
@@ -158,6 +159,7 @@ function setupSpreadsheet() {
   sh['保存内容'].hideSheet();
   sh['非公開'].hideSheet();
 
+  syncTourTabsQuiet_();   // 大会ごとのタブ（表示用）
   ss.setActiveSheet(sh['大会']);
   try { onOpen(); } catch (e) { /* エディタから実行したとき */ }
 
@@ -418,6 +420,7 @@ function seedDemoData() {
   saved.getRange(lastRowOf_(saved) + 1, 1, 1, 8)
     .setValues([[DEV_USER_IDS[0], W, 'チームたなか', '田中 由美', '伊藤 恵', 'B', '09011110001', at(-6, 10, 13)]]);
 
+  syncTourTabsQuiet_();
   ss.getSheetByName('大会別ビュー').getRange('B1').setValue(open);
   ss.getSheetByName('選手履歴').getRange('B1').setValue('田中由美');
   alert_('テスト用データを入れました。\n' +
@@ -449,6 +452,7 @@ function addDeadlineTestTours() {
     tour.getRange(row, 5, add.length, 2).setValues(add.map(p => p.caps));
     tour.getRange(row, 12, add.length, 1).setValues(add.map(() => [true]));
     tour.getRange(row, 1, add.length, 1).setNotes(add.map(() => [DEMO_NOTE]));
+    syncTourTabsQuiet_();
   }
   alert_([
     add.length ? '大会を足しました：' : '足した大会はありません。',
@@ -498,6 +502,7 @@ function clearSamples() {
     const notes = tour.getRange(2, 1, last - 1, 1).getNotes();
     for (let i = notes.length - 1; i >= 0; i--) if (notes[i][0] === DEMO_NOTE) tour.deleteRow(i + 2);
   }
+  syncTourTabsQuiet_();
   alert_('テスト用のデータ（申し込み・大会・保存内容）を消しました。');
 }
 

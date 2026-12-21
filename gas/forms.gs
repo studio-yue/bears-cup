@@ -445,6 +445,7 @@ function onContactFormSubmit(e) {
 ───────────────────────────── */
 function hourlyJob() {
   try { refreshEntryForm_(); } catch (err) { console.error('フォームの更新に失敗', err && err.stack ? err.stack : err); }
+  syncTourTabsQuiet_();
   try { sendDigestIfDue_(new Date()); } catch (err) { console.error('まとめ通知に失敗', err && err.stack ? err.stack : err); }
 }
 
