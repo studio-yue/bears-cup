@@ -4,13 +4,15 @@
  * ・スクリプト プロパティ LINE_CHANNEL_ACCESS_TOKEN が入るまでは送らず、文面をログ（実行数）に残すだけ
  * ・送信に失敗しても、申し込み・変更・取り消しは取り消さない
  * ・仮ユーザー（DEV_MODE の dev-user-*）には送らない
- * ・「新しい申し込みは1日1回まとめて送る」（設定タブ）は段階5で作る。今は常に1件ずつ送る
+ * ・設定タブ「新しい申し込みの通知」が「1日1回まとめて」なら、運営向け③は送らず、まとめ通知（forms.gs）に任せる
+ *   （変更・取り消しの通知は常に1件ずつ）
  */
 
 function sendNotices_(n) {
   if (n.kind === 'applied') return noticeApplied_(n);
   if (n.kind === 'updated') return noticeUpdated_(n);
   if (n.kind === 'cancelled') return noticeCancelled_(n);
+  if (n.kind === 'offline') return noticeOffline_(n);
 }
 
 /* ── 申し込み：参加者向け①／②、運営向け③ ── */
@@ -37,6 +39,27 @@ function noticeApplied_({ ctx, t, user, id, token, d, waitNo, dup, counts }) {
       ];
   const sent = pushToUser_(user.id, user.dev, text.join('\n'));
 
+  if (isDigestMode_(c)) {   // 1日1回まとめて送る設定のとき
+    if (sent === 'failed') rememberUnsent_(id);
+    return;
+  }
+  pushToAdmin_(c, adminNewText_({ t, id, d, waitNo, dup, counts, extra: userSendNote_(sent) }));
+}
+
+/* ── LINE 以外（メールフォーム・手入力）の申し込み：運営向け③だけ ── */
+function noticeOffline_({ ctx, t, id, d, waitNo, dup, counts, warns, route }) {
+  const c = ctx.conf;
+  const extra = (warns || []).map(w => `⚠ ${w}`);
+  if (route === 'メール' && waitNo) {
+    extra.push('⚠ メールでの申し込みのため、キャンセル待ちになったことはご本人に届いていません。ご連絡をお願いします。');
+  }
+  // 問題があるときは、まとめる設定でもすぐに送る
+  if (isDigestMode_(c) && !extra.length) return;
+  pushToAdmin_(c, adminNewText_({ t, id, d, waitNo, dup, counts, route, extra: extra.length ? ['', ...extra] : [] }));
+}
+
+/* 運営向け③の文面 */
+function adminNewText_({ t, id, d, waitNo, dup, counts, route, extra }) {
   const warn = [];
   if (dup.suspects.length) {
     warn.push(`⚠ 重複の疑いあり（チーム「${dup.suspects[0].r[COL.team]}」と同じ内容）`);
@@ -45,17 +68,18 @@ function noticeApplied_({ ctx, t, user, id, token, d, waitNo, dup, counts }) {
     const x = dup.nameDups[0];
     warn.push(`⚠ 名前重複あり（チーム「${x.r[COL.team]}」${x.r[COL.p1]}・${x.r[COL.p2]}）`);
   }
-  pushToAdmin_(c, [
+  return [
     '【運営】新しい申し込みがありました', '',
     `${mdJa_(t.date)}・${d.ev.name}　${waitNo ? `キャンセル待ち${waitNo}番目` : '参加確定'}`,
     `チーム：${d.team}（申込ID ${id}）`,
     `選手：${d.p1}・${d.p2}`,
     `ランク：${d.rank}`,
+    ...(route ? [`申込経路：${route}`] : []),
     ...warn,
     '',
     `現在：参加確定 ${counts.confirmed}／${counts.cap}組、キャンセル待ち ${counts.waiting}組`,
-    ...userSendNote_(sent),
-  ].join('\n'));
+    ...(extra || []),
+  ].join('\n');
 }
 
 /* ── 変更：参加者向け③、運営向け① ── */

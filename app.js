@@ -1175,17 +1175,28 @@
     login();
   });
 
-  // メールで申し込む・お問い合わせ：Googleフォームの URL（config.js）。まだなければ準備中と案内する
-  [['entryForm', 'ENTRY_FORM_URL'], ['contactForm', 'CONTACT_FORM_URL']].forEach(([id, key]) => {
-    const a = document.querySelector(`[data-link="${id}"]`);
-    if (!a) return;
-    if (CONFIG[key]) {
-      a.href = CONFIG[key];
-      a.target = '_blank';
-      a.rel = 'noopener';
-    } else {
-      a.addEventListener('click', e => { e.preventDefault(); showError('ただいま準備中です。', a.textContent.trim()); });
-    }
+  // メールで申し込む・お問い合わせ：Googleフォームの URL。設定タブの値（APIの共通情報）を使い、なければ config.js。
+  // どちらもなければ準備中と案内する
+  const FORM_LINKS = { entryForm: ['entryFormUrl', 'ENTRY_FORM_URL'], contactForm: ['contactFormUrl', 'CONTACT_FORM_URL'] };
+  const formUrl = id => {
+    const [common, conf] = FORM_LINKS[id];
+    const url = COMMON[common] || CONFIG[conf] || '';
+    return /^https:\/\/(docs\.google\.com\/forms\/|forms\.gle\/)/.test(url) ? url : '';
+  };
+  function renderFormLinks() {
+    Object.keys(FORM_LINKS).forEach(id => {
+      const url = formUrl(id);
+      document.querySelectorAll(`[data-link="${id}"]`).forEach(a => {
+        a.href = url || '#';
+        if (url) { a.target = '_blank'; a.rel = 'noopener'; } else { a.removeAttribute('target'); }
+      });
+    });
+  }
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-link]');
+    if (!a || !FORM_LINKS[a.dataset.link] || formUrl(a.dataset.link)) return;
+    e.preventDefault();
+    showError('ただいま準備中です。', a.textContent.trim());
   });
 
   /* ── 「ベアーズカップについて」：設定タブの共通情報で書き換える（読み込むまではHTMLに書いた値） ── */
@@ -1205,6 +1216,7 @@
     });
     const map = $('[data-c-map]');
     if (map && COMMON.venue) map.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(COMMON.venue)}`;
+    renderFormLinks();
   }
 
   // 友だち追加から戻ってきたら、もう一度確かめて案内を消す

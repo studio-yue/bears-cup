@@ -20,7 +20,7 @@ const TOURNAMENT_HEADERS = [
 const ENTRY_HEADERS = [
   '申込ID', '受付日時', '開催日', '種目', 'チーム名', '選手1', '選手2', '電話番号',
   '申告ランク', '決定ランク', '成績', '状態', 'キャンセル待ち登録日時', 'キャンセル料',
-  '重複の疑い', '名前重複', '最終変更日時', '取消日時', '申込経路', 'LINE表示名', '待ち順',
+  '重複の疑い', '名前重複', '最終変更日時', '取消日時', '申込経路', 'LINE表示名', '待ち順', 'メールアドレス',
 ];
 const SAVED_HEADERS     = ['LINEユーザーID', '種目', 'チーム名', '選手1', '選手2', 'ランク', '電話番号', '更新日時'];
 const HISTORY_HEADERS   = ['日時', '申込ID', '変更者（LINE表示名）', '項目', '変更前', '変更後'];
@@ -47,6 +47,9 @@ const SETTING_ROWS = [
   ['新しい申し込みの通知', '1件ずつ', '1件ずつ／1日1回まとめて（変更・取り消しの通知は常に1件ずつ）'],
   ['残り枠を数で見せる基準（組）', '10', '残りがこの数以下になったら「残り◯組」と表示。多いあいだは「受付中」だけ'],
   ['サイトのURL', 'https://studio-yue.github.io/bears-cup/', 'LINEで送る変更用URLの元。本番に移るときに差し替える'],
+  ['まとめて送る時刻（時）', '20', '「1日1回まとめて」のとき、この時（0〜23）に前回からの新しい申し込みを1通にまとめて送る'],
+  ['メールの申込フォームのURL', '', 'メニュー「フォームを作る」で自動で入る。サイトの「メールで申し込む」のリンク先'],
+  ['お問い合わせフォームのURL', '', 'メニュー「フォームを作る」で自動で入る。サイトの「お問い合わせフォームへ」のリンク先'],
   ['', '', ''],
   ['■ 共通情報（サイトの「ベアーズカップについて」に表示）', '', ''],
   ['主催', 'ベアーズカップ運営委員会', ''],
@@ -86,12 +89,15 @@ const COLORS = {
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('ベアーズカップ')
+    .addItem('申し込みを手入力で追加', 'openManualEntry')
+    .addItem('メールの申込フォームの大会を今すぐ更新', 'refreshEntryFormMenu')
+    .addSeparator()
     .addItem('初期設定', 'setupSpreadsheet')
+    .addItem('フォームを作る', 'setupForms')
+    .addItem('LINEとの接続を許可する', 'allowLineAccess')
     .addSeparator()
     .addItem('テスト用データを入れる', 'seedDemoData')
     .addItem('テスト用データを消す', 'clearSamples')
-    .addSeparator()
-    .addItem('LINEとの接続を許可する', 'allowLineAccess')
     .addToUi();
 }
 
@@ -230,7 +236,7 @@ function buildEntries_(sh, isNew) {
   sh.getRange('O2:P').setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
 
   // 色分け（上のルールほど優先）
-  const body = sh.getRange('A2:U');
+  const body = sh.getRange('A2:V');
   const rule = (formula, bg, color) => {
     const b = SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(formula).setBackground(bg);
     if (color) b.setFontColor(color);
@@ -244,7 +250,8 @@ function buildEntries_(sh, isNew) {
     rule('=$Q2<>""', COLORS.changed),
   ]);
 
-  if (isNew) widths_(sh, [80, 120, 90, 120, 130, 110, 110, 110, 70, 70, 80, 100, 130, 70, 80, 70, 120, 120, 80, 120, 60]);
+  if (isNew) widths_(sh, [80, 120, 90, 120, 130, 110, 110, 110, 70, 70, 80, 100, 130, 70, 80, 70, 120, 120, 80, 120, 60, 200]);
+  else if (sh.getColumnWidth(22) < 150) sh.setColumnWidth(22, 200);   // あとから足したメールアドレスの列
   sh.setFrozenRows(1);
   sh.setFrozenColumns(1);
   sh.getRange('A1').setNote('行の特定は申込IDで行うので、並べ替えや絞り込みをしても大丈夫。列の順番は変えない');

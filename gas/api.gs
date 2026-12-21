@@ -46,6 +46,7 @@ const COMMON_KEYS = {
   org: '主催', venue: '会場名', address: '住所', venueTel: '会場電話番号',
   open: '開場時刻', reception: '受付締切時刻', format: '試合形式', fee: '参加費', feeYen: '参加費（円）',
   ball: '使用球', cancelPolicy: 'キャンセル規定', notes: '注意事項',
+  entryFormUrl: 'メールの申込フォームのURL', contactFormUrl: 'お問い合わせフォームのURL',
 };
 
 /* ─────────────────────────────

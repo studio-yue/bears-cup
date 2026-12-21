@@ -78,7 +78,8 @@ function makeGlobals() {
   const tzParts = d => {
     const f = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' });
     const p = Object.fromEntries(f.formatToParts(d).map(x => [x.type, x.value]));
-    return { y: p.year, M: p.month, d: p.day, u: { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[p.weekday] };
+    const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', hourCycle: 'h23' }).format(d));
+    return { y: p.year, M: p.month, d: p.day, H: h, m: d.getUTCMinutes(), u: { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[p.weekday] };
   };
   const g = {
     console: { log: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push('ERROR ' + a.join(' ')) },
@@ -91,6 +92,7 @@ function makeGlobals() {
         const p = tzParts(d);
         const pad = s => String(s).padStart(2, '0');
         return fmt.replace('yyyy', p.y).replace('MM', pad(p.M)).replace('dd', pad(p.d)).replace(/^u$/, String(p.u))
+          .replace(/\bH\b/, String(p.H)).replace('mm', pad(p.m))
           .replace(/M(?=月)/, p.M).replace(/d(?=日)/, p.d);
       },
     },
@@ -112,7 +114,7 @@ const env = makeGlobals();
 const ctx = vm.createContext(env.g);
 const gasDir = path.join(__dirname, '..', 'gas');
 const src = fs.readdirSync(gasDir).filter(f => f.endsWith('.gs')).sort().map(f => fs.readFileSync(path.join(gasDir, f), 'utf8')).join('\n');
-vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples };', ctx);
+vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addManualEntry, sendDigestIfDue_, splitMessage_ };', ctx);
 const G = ctx.__;
 const CtxDate = vm.runInContext('Date', ctx);   // GAS 側の Date（instanceof を合わせるため）
 
@@ -298,6 +300,56 @@ test('Webhook：join のグループIDは候補に記録するだけ（設定は
 test('不明な操作・壊れた送信', () => {
   assert.strictEqual(call({ action: 'drop' }).result, 'error');
   assert.strictEqual(JSON.parse(G.doPost({ postData: { contents: '{' } }).text).result, 'error');
+});
+
+test('手入力：定員どおりに登録、重複はフラグだけ、入力エラーは止める、メールアドレスはV列', () => {
+  const tid = open.id;
+  const bad = G.addManualEntry({ tid, route: '電話・SMS', event: 'wd', team: '', p1: 'あ', p2: 'あ', rank: 'B', tel: '1' });
+  assert.strictEqual(bad.result, 'invalid');
+  assert.strictEqual(bad.errors.map(e => e.key).join(), 'team,p2,tel');
+  // 女子は満員 → キャンセル待ち。TEST-002 と同じ選手＋チーム名 → 重複の疑い（止めない）
+  const before = env.logs.length;
+  const r = G.addManualEntry({ tid, route: 'メール', event: 'wd', team: 'ベアーズA', p1: '山田花子', p2: '高橋 美咲', rank: 'c', tel: '03-1234-5678', email: 'a@example.com' });
+  assert.strictEqual(r.result, 'ok', JSON.stringify(r));
+  assert.ok(/キャンセル待ち\d番目/.test(r.message));
+  assert.ok(r.notes.some(n => n.includes('重複の疑い')));
+  const id = /申込ID (A\d+)/.exec(r.message)[1];
+  const row = rowOf(id);
+  assert.strictEqual(JSON.stringify([row[11], row[14], row[18], row[19]]), JSON.stringify(['キャンセル待ち', true, 'メール', '']));
+  assert.strictEqual(env.sheets['申込一覧'].data[0][21], 'メールアドレス');
+  assert.strictEqual(env.sheets['申込一覧'].data.find(x => x[0] === id)[21], 'a@example.com');
+  assert.ok(!env.sheets['非公開'].data.some(x => x[0] === id), 'LINEの持ち主はいない');
+  const notice = env.logs.slice(before).join('\n');
+  assert.ok(notice.includes('申込経路：メール') && notice.includes('ご本人に届いていません'), notice);
+  // 開催日を過ぎた・ない大会
+  assert.strictEqual(G.addManualEntry({ tid: '2000-01-01', route: '会場', event: 'wd', team: 'x', p1: 'a', p2: 'b', rank: 'A', tel: '0312345678' }).result, 'closed');
+  env.sheets['申込一覧'].deleteRow(env.sheets['申込一覧'].data.findIndex(x => x[0] === id) + 1);   // 後のテストのために消す
+});
+
+test('まとめ通知：設定がまとめてのときは1件ずつ送らず、決めた時刻に1通にまとめる', () => {
+  conf.data.push(['新しい申し込みの通知', '1日1回まとめて'], ['まとめて送る時刻（時）', '20']);
+  env.props.DIGEST_AT = String(Date.now() - 60e3);
+  const before = env.logs.length;
+  const r = call(Object.assign({ action: 'apply', tid: open.id }, { devUser: 'dev-user-2' }, form({ team: 'まとめ組', p1: 'まとめ一', p2: 'まとめ二' })));
+  assert.strictEqual(r.result, 'ok');
+  assert.ok(!env.logs.slice(before).some(l => l.includes('新しい申し込みがありました')), '1件ずつは送らない');
+  // 20時台でなければ送らない
+  const at = h => new CtxDate(Date.UTC(2030, 0, 1, h - 9, 30));   // 日本時間 h時30分
+  env.props.DIGEST_AT = String(Date.now() - 60e3);
+  assert.strictEqual(G.sendDigestIfDue_(at(19)), false);
+  // 20時台：前回（DIGEST_AT）から今までの申し込みをまとめる
+  const shifted = at(20);
+  assert.strictEqual(G.sendDigestIfDue_(shifted), true);
+  const sent = env.logs.slice(before).find(l => l.includes('新しい申し込み（まとめ）'));
+  assert.ok(sent && sent.includes('まとめ組') && sent.includes('現在：参加確定'), sent);
+  // 同じ日はもう送らない
+  assert.strictEqual(G.sendDigestIfDue_(new CtxDate(shifted.getTime() + 600e3)), false);
+  conf.data = conf.data.filter(x => x[0] !== '新しい申し込みの通知' && x[0] !== 'まとめて送る時刻（時）');
+});
+
+test('長い通知は5,000文字以内に分ける', () => {
+  const parts = G.splitMessage_(Array.from({ length: 300 }, (_, i) => '行' + i + 'あ'.repeat(40)).join('\n'));
+  assert.ok(parts.length > 1 && parts.every(p => p.length <= 4800));
 });
 
 test('テスト用データを消す：TEST- と仮ユーザーの申し込み・テスト用の大会が消える（本物の大会は残る）', () => {
