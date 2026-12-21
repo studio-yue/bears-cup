@@ -114,7 +114,7 @@ const env = makeGlobals();
 const ctx = vm.createContext(env.g);
 const gasDir = path.join(__dirname, '..', 'gas');
 const src = fs.readdirSync(gasDir).filter(f => f.endsWith('.gs')).sort().map(f => fs.readFileSync(path.join(gasDir, f), 'utf8')).join('\n');
-vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addManualEntry, sendDigestIfDue_, splitMessage_ };', ctx);
+vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addDeadlineTestTours, addManualEntry, sendDigestIfDue_, splitMessage_ };', ctx);
 const G = ctx.__;
 const CtxDate = vm.runInContext('Date', ctx);   // GAS 側の Date（instanceof を合わせるため）
 
@@ -350,6 +350,20 @@ test('まとめ通知：設定がまとめてのときは1件ずつ送らず、�
 test('長い通知は5,000文字以内に分ける', () => {
   const parts = G.splitMessage_(Array.from({ length: 300 }, (_, i) => '行' + i + 'あ'.repeat(40)).join('\n'));
   assert.ok(parts.length > 1 && parts.every(p => p.length <= 4800));
+});
+
+test('締切テスト用の大会：締切が今日（受付中）と開催日が今日（受付終了）', () => {
+  G.addDeadlineTestTours();
+  const tour = env.sheets['大会'];
+  tour.data.slice(1).forEach(r => { if (!r[3]) r[3] = new CtxDate(r[0].getTime() - 7 * 864e5); });
+  const l = call({ action: 'tournaments' });
+  const today = l.today;
+  const t7 = l.tournaments.find(t => t.deadline === today);
+  const t0 = l.tournaments.find(t => t.id === today);
+  assert.ok(t7 && t7.status === 'open', '締切が今日は受付中');
+  assert.ok(t0 && t0.status === 'closed', '開催日が今日は受付終了で出る');
+  G.addDeadlineTestTours();   // 2回目は足さない
+  assert.strictEqual(tour.data.slice(1).filter(r => r[0] && [t7.id, t0.id].includes(r[0].toISOString && new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(r[0]))).length, 2);
 });
 
 test('テスト用データを消す：TEST- と仮ユーザーの申し込み・テスト用の大会が消える（本物の大会は残る）', () => {

@@ -97,6 +97,7 @@ function onOpen() {
     .addItem('LINEとの接続を許可する', 'allowLineAccess')
     .addSeparator()
     .addItem('テスト用データを入れる', 'seedDemoData')
+    .addItem('締切テスト用の大会を足す', 'addDeadlineTestTours')
     .addItem('テスト用データを消す', 'clearSamples')
     .addToUi();
 }
@@ -422,6 +423,40 @@ function seedDemoData() {
   alert_('テスト用データを入れました。\n' +
     `・受付中の大会：${dateKey_(open)}（女子は満員・キャンセル待ちあり、ミックスは残り10組）\n` +
     `・受付終了の大会：${dateKey_(closed)}（取り消しのテスト用）`);
+}
+
+/* メニュー：締切テスト用の大会を足す（本番では実行しない）
+   ・締切が今日の大会（開催日＝7日後）…今日は申し込める。明日0時に受付終了になり、取り消しにキャンセル料がかかる
+     女子は定員2（2組目までは参加確定、3組目からキャンセル待ちを試せる）
+   ・開催日が今日の大会…今日は「受付終了」で出て、明日0時にサイトから消える
+   テスト用の目印（メモ）を付けるので、「テスト用データを消す」で消える */
+function addDeadlineTestTours() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const tour = ss.getSheetByName('大会');
+  if (!tour) return alert_('先にメニュー「初期設定」を実行してください。');
+  const now = new Date();
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const plan = [
+    { date: new Date(base.getTime() + 7 * 864e5), caps: [2, 72], label: '締切が今日の大会' },
+    { date: base, caps: [72, 72], label: '開催日が今日の大会' },
+  ];
+  const have = tourDateKeys_(tour);
+  const add = plan.filter(p => !have.includes(dateKey_(p.date)));
+  const skipped = plan.filter(p => have.includes(dateKey_(p.date)));
+  if (add.length) {
+    const row = lastRowOf_(tour) + 1;
+    tour.getRange(row, 1, add.length, 1).setValues(add.map(p => [p.date]));
+    tour.getRange(row, 5, add.length, 2).setValues(add.map(p => p.caps));
+    tour.getRange(row, 12, add.length, 1).setValues(add.map(() => [true]));
+    tour.getRange(row, 1, add.length, 1).setNotes(add.map(() => [DEMO_NOTE]));
+  }
+  alert_([
+    add.length ? '大会を足しました：' : '足した大会はありません。',
+    ...add.map(p => `・${p.label}：${dateKey_(p.date)}`),
+    ...skipped.map(p => `（${p.label} ${dateKey_(p.date)} は、同じ日付の大会がすでにあるので足していません）`),
+    '',
+    '終わったら「テスト用データを消す」で消せます。',
+  ].join('\n'));
 }
 
 /* メニュー：テスト用データを消す
