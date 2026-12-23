@@ -9,7 +9,7 @@
  */
 
 /* 見落としやすい案内（繰り上げなど）の上に入れる区切り線 */
-const LINE_RULE = '━━━━━━━━━━━━';
+const LINE_RULE = '∘₊✦──────✦₊∘';
 
 function sendNotices_(n) {
   if (n.kind === 'applied') return noticeApplied_(n);
