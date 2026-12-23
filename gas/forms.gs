@@ -275,8 +275,19 @@ function addOfflineEntry_(x, strict) {
       if (!t.public) warns.push('「公開」を外している大会への申し込みです');
     }
     let d;
+    // 手入力：LINEなどで集めた申し込みは電話番号や名が分からないことがあるので、空欄でも入れる（あとで分かったら申込一覧で直す）
+    const blank = {};
+    if (strict) {
+      if (!clean_(x.tel)) { blank.tel = true; warns.push('電話番号なし（分かったら申込一覧で入れてください）'); }
+      ['p1g', 'p2g'].forEach(k => { if (clean_(x[k + '']) === '' && clean_(x[k.slice(0, 2) + 's'])) blank[k] = true; });
+      if (blank.p1g || blank.p2g) warns.push('名なし（分かったら申込一覧で入れてください）');
+      x = Object.assign({}, x, blank.tel ? { tel: '0000000000' } : {}, blank.p1g ? { p1g: '名1' } : {}, blank.p2g ? { p2g: '名2' } : {});
+    }
     try {
       d = validate_(x, false);
+      if (blank.tel) d.tel = '';
+      if (blank.p1g) { d.p1g = ''; d.p1 = d.p1s; }
+      if (blank.p2g) { d.p2g = ''; d.p2 = d.p2s; }
     } catch (err) {
       if (strict || !(err instanceof ApiError) || err.payload.result !== 'invalid') throw err;
       // メールフォームは送り直してもらえないので、そのまま入れて運営に確かめてもらう
@@ -389,15 +400,15 @@ function manualEntryHtml_(tours) {
   </div><div class="err" data-err="event"></div>
   <label>チーム名</label><input name="team"><div class="err" data-err="team"></div>
   <label id="l1">選手1</label>
-  <div class="row"><div><input name="p1s" placeholder="姓"></div><div><input name="p1g" placeholder="名"></div></div>
+  <div class="row"><div><input name="p1s" placeholder="姓"></div><div><input name="p1g" placeholder="名（分からなければ空欄）"></div></div>
   <div class="err" data-err="p1"></div>
   <label id="l2">選手2</label>
-  <div class="row"><div><input name="p2s" placeholder="姓"></div><div><input name="p2g" placeholder="名"></div></div>
+  <div class="row"><div><input name="p2s" placeholder="姓"></div><div><input name="p2g" placeholder="名（分からなければ空欄）"></div></div>
   <div class="err" data-err="p2"></div>
   <label>ランク</label><div class="radio">
     ${RANK_OPTIONS.map(r => `<label><input type="radio" name="rank" value="${r}">${r}</label>`).join('')}
   </div><div class="err" data-err="rank"></div>
-  <label>代表者の電話番号</label><input name="tel" inputmode="tel"><div class="err" data-err="tel"></div>
+  <label>代表者の電話番号 <span class="hint">（分からなければ空欄で可）</span></label><input name="tel" inputmode="tel"><div class="err" data-err="tel"></div>
   <label>メールアドレス <span class="hint">（メールで受けたときだけ。なくても可）</span></label><input name="email" type="email">
   <p class="hint">定員を超えていれば、自動でキャンセル待ちになります。重複はフラグを付けるだけで、登録は止めません。</p>
   <button type="submit" id="go">登録する</button>

@@ -324,7 +324,14 @@ test('手入力：定員どおりに登録、重複はフラグだけ、入力�
   assert.strictEqual(bad.result, 'invalid');
   assert.strictEqual(bad.errors.map(e => e.key).join(), 'team,p2,tel');
   const noMei = G.addManualEntry(names({ tid, route: '電話・SMS', event: 'wd', team: 'x', p1: 'あ', p2: 'う え', rank: 'AC', tel: '0312345678' }));
-  assert.strictEqual(noMei.errors.map(e => e.message).join('/'), '女子選手1の名を入力してください/ランクは1つ、または隣り合う2つを選んでください');
+  assert.strictEqual(noMei.errors.map(e => e.message).join('/'), 'ランクは1つ、または隣り合う2つを選んでください');
+  // 電話番号・名が分からなくても入る（知らせだけ）。同じ姓どうしでも「同じお名前」にならない
+  const loose = G.addManualEntry(names({ tid, route: '電話・SMS', event: 'mix', team: '個人', p1: '鹿俣', p2: '鹿俣', rank: 'B', tel: '' }));
+  assert.strictEqual(loose.result, 'ok', JSON.stringify(loose));
+  assert.ok(loose.notes.some(n => n.includes('電話番号なし')) && loose.notes.some(n => n.includes('名なし')));
+  const lrow = rowOf(/申込ID (A\d+)/.exec(loose.message)[1]);
+  assert.strictEqual(JSON.stringify([lrow[5], lrow[6], lrow[7], lrow[8], lrow[9]]), JSON.stringify(['鹿俣', '', '鹿俣', '', '']));
+  dropRows(env.sheets['申込一覧'], x => x === lrow);
   // 女子は満員 → キャンセル待ち。TEST-002 と同じ選手＋チーム名 → 重複の疑い（止めない）
   const before = env.logs.length;
   const r = G.addManualEntry(names({ tid, route: 'メール', event: 'wd', team: 'ベアーズA', p1: '山田 花子', p2: '高橋 美咲', rank: 'c', tel: '03-1234-5678', email: 'a@example.com' }));
