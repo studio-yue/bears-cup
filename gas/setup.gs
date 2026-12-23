@@ -110,6 +110,7 @@ function onOpen() {
     .addItem('初期設定', 'setupSpreadsheet')
     .addItem('フォームを作る', 'setupForms')
     .addItem('LINEとの接続を許可する', 'allowLineAccess')
+    .addItem('本番前の片付け', 'openGoLive')
     .addSeparator()
     .addItem('テスト用データを入れる', 'seedDemoData')
     .addItem('締切テスト用の大会を足す', 'addDeadlineTestTours')
@@ -494,6 +495,7 @@ function addDeadlineTestTours() {
 
 /* メニュー：テスト用データを消す
    ・申込IDが TEST- で始まる行
+   ・テスト用の大会（メモ付き）への申し込み
    ・仮ユーザー（dev-user-1／2）が DEV_MODE で申し込んだ行（非公開タブで持ち主を見る）
    ・テスト用の大会・仮ユーザーの保存内容 */
 function clearSamples() {
@@ -506,6 +508,21 @@ function clearSamples() {
       const id = String(r[0]);
       if (id.startsWith('TEST-') || DEV_USER_IDS.includes(String(r[1]))) ids.add(id);
     });
+  }
+  // テスト用の大会（メモ付き）への申し込みも消す（本物のLINEで試した申し込みなど）
+  const tourSh = ss.getSheetByName('大会');
+  const tLast = tourSh ? lastRowOf_(tourSh) : 1;
+  if (tLast > 1) {
+    const tNotes = tourSh.getRange(2, 1, tLast - 1, 1).getNotes();
+    const demoKeys = {};
+    tourSh.getRange(2, 1, tLast - 1, 1).getValues().forEach((r, i) => { if (r[0] instanceof Date && tNotes[i][0] === DEMO_NOTE) demoKeys[dateKey_(r[0])] = true; });
+    const ent = ss.getSheetByName('申込一覧');
+    const eLast = ent ? lastRowOf_(ent) : 1;
+    if (eLast > 1) {
+      ent.getRange(2, 1, eLast - 1, 3).getValues().forEach(r => {
+        if (r[2] instanceof Date && demoKeys[dateKey_(r[2])]) ids.add(String(r[0]));
+      });
+    }
   }
   ['申込一覧', '非公開', '変更履歴'].forEach(name => {
     const sh = ss.getSheetByName(name);

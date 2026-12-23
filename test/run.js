@@ -13,6 +13,7 @@ function makeSheet(name) {
   const data = [];   // data[r][c]（0始まり）
   const sh = {
     name, data, hidden: false,
+    getDeveloperMetadata: () => [],
     getName: () => name,
     getLastRow: () => { for (let r = data.length - 1; r >= 0; r--) if ((data[r] || []).some(v => v !== '' && v != null)) return r + 1; return 0; },
     getLastColumn: () => Math.max(0, ...data.map(r => (r || []).length)),
@@ -44,6 +45,7 @@ function makeRange(sh, row, col, nr, nc) {
     getDisplayValues: () => r.getValues().map(rr => rr.map(v => (v instanceof Date ? v.toISOString() : String(v)))),
     getValue: () => get(row - 1, col - 1),
     setValues: vals => { vals.forEach((rr, i) => rr.forEach((v, j) => { (sh.data[row - 1 + i] = sh.data[row - 1 + i] || [])[col - 1 + j] = v; })); return r; },
+    setNumberFormat: () => r,
     setValue: v => { (sh.data[row - 1] = sh.data[row - 1] || [])[col - 1] = v; return r; },
     setNotes: ns => { ns.forEach((rr, i) => rr.forEach((v, j) => { sh.notes[`${row + i},${col + j}`] = v; })); return r; },
     getNotes: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => sh.notes[`${row + i},${col + j}`] || '')),
@@ -75,6 +77,7 @@ function makeGlobals() {
   const ss = {
     getId: () => 'test-sheet',
     getSheetByName: n => sheets[n] || null,
+    getSheets: () => Object.values(sheets),
   };
   const tzParts = d => {
     const f = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' });
@@ -86,7 +89,7 @@ function makeGlobals() {
     console: { log: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push('ERROR ' + a.join(' ')) },
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, getActive: () => ss, flush: () => {}, getUi: () => { throw new Error('no ui'); } },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; }, getProperties: () => Object.assign({}, props) }) },
     Utilities: {
       getUuid: () => require('crypto').randomUUID(),
       formatDate: (d, tz, fmt) => {
@@ -115,7 +118,7 @@ const env = makeGlobals();
 const ctx = vm.createContext(env.g);
 const gasDir = path.join(__dirname, '..', 'gas');
 const src = fs.readdirSync(gasDir).filter(f => f.endsWith('.gs')).sort().map(f => fs.readFileSync(path.join(gasDir, f), 'utf8')).join('\n');
-vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addDeadlineTestTours, addManualEntry, sendDigestIfDue_, splitMessage_, sendFeeRemindersIfDue_, onSheetEdit, matchOrder_, generateOrder_, orderLines_, bracketRowsFor_, mergeWork_, assignBlocks_, load_, BK, draftBlocks_, bracketTestRows_ };', ctx);
+vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addDeadlineTestTours, addManualEntry, sendDigestIfDue_, splitMessage_, sendFeeRemindersIfDue_, onSheetEdit, matchOrder_, generateOrder_, orderLines_, bracketRowsFor_, mergeWork_, assignBlocks_, load_, BK, draftBlocks_, bracketTestRows_, goLiveCleanup };', ctx);
 const G = ctx.__;
 const CtxDate = vm.runInContext('Date', ctx);   // GAS 側の Date（instanceof を合わせるため）
 
@@ -549,6 +552,27 @@ test('テスト用データを消す：TEST- と仮ユーザーの申し込み�
   ['申込一覧', '非公開', '変更履歴', '保存内容', '大会'].forEach(name => {
     assert.strictEqual(env.sheets[name].getLastRow(), 1, name + ' に行が残っている');
   });
+});
+
+test('本番前の片付け：残す大会の手入力だけ残り、LINEの申し込み・ほかの大会・保存内容・通知先IDが消える', () => {
+  const tour = env.sheets['大会'], ent = env.sheets['申込一覧'], priv = env.sheets['非公開'];
+  tour.data.push([new CtxDate(Date.UTC(2031, 0, 5, 3)), '', '', new CtxDate(Date.UTC(2030, 11, 29, 3)), 72, 72]);
+  tour.data.push([new CtxDate(Date.UTC(2031, 1, 5, 3)), '', '', new CtxDate(Date.UTC(2031, 0, 29, 3)), 72, 72]);
+  const mk = (id, y, m, d, route) => { const r = Array(G.ENTRY_HEADERS.length).fill(''); Object.assign(r, { 0: id, 1: new CtxDate(), 2: new CtxDate(Date.UTC(y, m - 1, d, 3)), 3: 'ミックスダブルス', 4: 't', 5: 'a', 7: 'b', 10: 'B', 11: '参加確定', 20: route }); ent.data.push(r); };
+  mk('A0101', 2031, 1, 5, '電話・SMS');
+  mk('A0102', 2031, 1, 5, 'LINE');
+  mk('A0103', 2031, 2, 5, '会場');
+  priv.data.push(['A0102', 'Uxxxx', 'tok']);
+  env.sheets['保存内容'].data.push(['Uxxxx', 'ミックスダブルス']);
+  env.sheets['設定'].data.push(['運営の通知先ID', 'Cabc']);
+  const msg = G.goLiveCleanup(['2031-01-05']);
+  assert.ok(msg.includes('消した申し込み：2件') && msg.includes('消した大会：1件'), msg);
+  assert.deepStrictEqual(ent.data.slice(1).map(r => r[0]).join(), 'A0101');
+  assert.strictEqual(priv.getLastRow(), 1);
+  assert.strictEqual(env.sheets['保存内容'].getLastRow(), 1);
+  assert.strictEqual(tour.getLastRow(), 2);
+  assert.strictEqual(env.sheets['設定'].data.find(r => r[0] === '運営の通知先ID')[1], '');
+  dropRows(ent, () => true); dropRows(tour, () => true);
 });
 
 console.log(`\n${n} 件すべて成功`);
