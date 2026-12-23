@@ -8,6 +8,9 @@
  *   （変更・取り消しの通知は常に1件ずつ）
  */
 
+/* 見落としやすい案内（繰り上げなど）の上に入れる区切り線 */
+const LINE_RULE = '━━━━━━━━━━━━';
+
 function sendNotices_(n) {
   if (n.kind === 'applied') return noticeApplied_(n);
   if (n.kind === 'updated') return noticeUpdated_(n);
@@ -97,7 +100,7 @@ function noticeUpdated_({ ctx, t, entry, owner, who, d, changes, status, waitNo,
 
   const extra = [];
   if (freedOld) {
-    extra.push('', `種目の変更で「${entry.ev.name}」の参加確定が1組空きました。`,
+    extra.push('', LINE_RULE, `種目の変更で「${entry.ev.name}」の参加確定が1組空きました。`,
       'キャンセル待ちの繰り上げができます。',
       `繰り上げの候補：キャンセル待ち1番目 ${freedOld.r[COL.team]}（代表 ${freedOld.r[COL.tel]}）`,
       'スプレッドシートで状態を「参加確定」に変えて、ご本人に連絡してください。');
@@ -150,7 +153,7 @@ function noticeCancelled_({ ctx, t, entry, owner, prevStatus, fee, feeYen, promo
     ...(bySheet ? ['（スプレッドシートで「取消」に変更されました）'] : []),
     ...feeNote,
     ...noBank,
-    ...(promote ? ['', 'キャンセル待ちの繰り上げができます。',
+    ...(promote ? ['', LINE_RULE, 'キャンセル待ちの繰り上げができます。',
       `繰り上げの候補：キャンセル待ち1番目 ${promote.r[COL.team]}（代表 ${promote.r[COL.tel]}）`,
       'スプレッドシートで状態を「参加確定」に変えて、ご本人に連絡してください。'] : []),
     ...(fee || sent === 'none' ? [] : userSendNote_(sent)),
