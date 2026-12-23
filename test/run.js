@@ -23,6 +23,7 @@ function makeSheet(name) {
       Object.entries(sh.notes).forEach(([k, v]) => { const [rr, cc] = k.split(',').map(Number); if (rr !== r) moved[`${rr > r ? rr - 1 : rr},${cc}`] = v; });
       sh.notes = moved;
     },
+    deleteRows: (r, k) => { for (let i = 0; i < k; i++) sh.deleteRow(r); },
     notes: {},
     getDataRange: () => makeRange(sh, 1, 1, Math.max(sh.getLastRow(), 1), Math.max(sh.getLastColumn(), 1)),
     getRange: (a, b, c, d) => {
@@ -114,7 +115,7 @@ const env = makeGlobals();
 const ctx = vm.createContext(env.g);
 const gasDir = path.join(__dirname, '..', 'gas');
 const src = fs.readdirSync(gasDir).filter(f => f.endsWith('.gs')).sort().map(f => fs.readFileSync(path.join(gasDir, f), 'utf8')).join('\n');
-vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addDeadlineTestTours, addManualEntry, sendDigestIfDue_, splitMessage_, sendFeeRemindersIfDue_, onSheetEdit, matchOrder_, generateOrder_, orderLines_, bracketRowsFor_, mergeWork_, assignBlocks_, load_, BK };', ctx);
+vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addDeadlineTestTours, addManualEntry, sendDigestIfDue_, splitMessage_, sendFeeRemindersIfDue_, onSheetEdit, matchOrder_, generateOrder_, orderLines_, bracketRowsFor_, mergeWork_, assignBlocks_, load_, BK, draftBlocks_, bracketTestRows_ };', ctx);
 const G = ctx.__;
 const CtxDate = vm.runInContext('Date', ctx);   // GAS 側の Date（instanceof を合わせるため）
 
@@ -500,6 +501,21 @@ test('組み合わせ表：作業表の行（前回のブロック-順位）・�
   assert.ok(a2.errors[0].includes('1ブロックの番号2が2つ'));
   assert.strictEqual(a2.unassigned.length, 1);
   dropRows(ent, r => String(r[0]).startsWith('BK-'));
+});
+
+test('組み合わせ表：ブロックの下書き（空欄だけ・ランク順・端数は前に寄せる）とテスト用データ', () => {
+  const B = G.BK;
+  const mkW = (rank, block) => { const r = Array(11).fill(''); r[B.label] = 'x・' + rank; r[B.rank] = rank; r[B.block] = block; return r; };
+  const ws = [mkW('D', ''), mkW('A', ''), mkW('B', 1)].concat(Array.from({ length: 16 }, () => mkW('C', '')));
+  assert.strictEqual(G.draftBlocks_(ws, 8), 18);
+  assert.strictEqual(ws[1][B.block], 2, 'A が最初（既にある1の次から）');
+  const sizes = {}; ws.forEach(r => { sizes[r[B.block]] = (sizes[r[B.block]] || 0) + 1; });
+  assert.deepStrictEqual(JSON.stringify(sizes), JSON.stringify({ 1: 1, 2: 9, 3: 9 }), '18組を8ずつ→端数2は寄せて9・9');
+  const rows = G.bracketTestRows_(new CtxDate(2030, 0, 1), new CtxDate(2030, 0, 29));
+  assert.strictEqual(rows.length, 40 + 64 + 25);
+  assert.ok(rows.every(r => r.length === 25 && /^TEST-B\d{3}$/.test(r[0]) && /^0\d{10}$/.test(r[9])));
+  assert.strictEqual(rows.filter(r => r[3] === 'ミックスダブルス' && r[11] === '参加確定' && r[2].getDate() === 29).length, 60);
+  assert.strictEqual(rows.filter(r => r[3] === '女子ダブルス' && r[11] === '参加確定').length, 24);
 });
 
 test('締切テスト用の大会：締切が今日（受付中）と開催日が今日（受付終了）', () => {

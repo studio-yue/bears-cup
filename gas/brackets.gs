@@ -545,3 +545,106 @@ function cleanBracketPrints_() {
     if (k.split('|')[0] < limit) list.forEach(s => ss.deleteSheet(s));
   });
 }
+
+/* ─────────────────────────────
+   メニュー：ブロックの下書きを入れる（作業表のタブで）
+   ブロックが空欄の行に、今の並び（ランクの高い順）で、決めた組数ずつ 1, 2, 3 … を入れる。運営はこれを直して使う
+───────────────────────────── */
+function draftBlocks() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const work = ss.getActiveSheet();
+  if (!metaOf_(work, BK_WORK_META)) return alert_('組み合わせの作業表のタブ（「組合せ 12/28 ミックス」のような名前）を開いてから、もう一度押してください。');
+  const ui = SpreadsheetApp.getUi();
+  const res = ui.prompt('ブロックの下書き', '1ブロックの組数を入れてください（例：8）。\nブロックが空欄のチームだけに、ランクの高い順で入れます。', ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  const per = bkNum_(res.getResponseText());
+  if (!per || per < 2 || per > BK_MAX) return alert_(`2〜${BK_MAX}の数を入れてください。`);
+  const rows = readWork_(work);
+  const n = draftBlocks_(rows, per);
+  writeWork_(work, sortWork_(rows), rows.length);
+  alert_(n ? `${n}組にブロックを入れました。入れ替えたいところを直してから「ブロック分け表・対戦表を作る」を押してください。` : 'ブロックが空欄のチームはありませんでした。');
+}
+
+/* ブロックが空欄の行に、使われている一番大きいブロックの次から per 組ずつ入れる。最後の1ブロックが少なすぎるときは、前のブロックに振り分ける。入れた数を返す */
+function draftBlocks_(rows, per) {
+  const empty = sortWork_(rows).filter(r => !bkNum_(r[BK.block]) && (String(r[BK.label]).trim() || String(r[BK.team]).trim()));
+  if (!empty.length) return 0;
+  const start = Math.max(0, ...rows.map(r => bkNum_(r[BK.block]))) + 1;
+  let count = Math.ceil(empty.length / per);
+  if (count > 1 && empty.length % per && empty.length % per < Math.ceil(per / 2) && Math.ceil(empty.length / (count - 1)) <= BK_MAX) count--;
+  const size = Math.ceil(empty.length / count);
+  empty.forEach((r, i) => { r[BK.block] = start + Math.floor(i / size); });
+  return empty.length;
+}
+
+/* ─────────────────────────────
+   メニュー：組み合わせ表のテスト用データを入れる（本番では実行しない）
+   ・10日後の大会：ミックス60組・女子24組の参加確定（＋キャンセル待ち・取消を少し）
+   ・14日前の大会：ミックスの40組（上と同じペア）に、ブロック・順位を記録済み → 作業表の「前回」に出る
+   申込IDは TEST-B…、大会にはテスト用のメモを付けるので、「テスト用データを消す」で消える
+───────────────────────────── */
+function seedBracketTestData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const tour = ss.getSheetByName('大会');
+  const entry = ss.getSheetByName('申込一覧');
+  if (!tour || !entry) return alert_('先にメニュー「初期設定」を実行してください。');
+  if (findRowsByPrefix_(entry, 'TEST-B').length) return alert_('組み合わせ表のテスト用データはすでに入っています。入れ直すときは、先に「テスト用データを消す」を実行してください。');
+
+  const now = new Date();
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const have = tourDateKeys_(tour);
+  const freeDay = n => { let d; for (;; n++) { d = new Date(base.getTime() + n * 864e5); if (!have.includes(dateKey_(d))) return d; } };
+  const next = freeDay(10);
+  const past = freeDay(-14);
+  const tRow = lastRowOf_(tour) + 1;
+  tour.getRange(tRow, 1, 2, 1).setValues([[past], [next]]);
+  tour.getRange(tRow, 5, 2, 2).setValues([[24, 64], [24, 64]]);
+  tour.getRange(tRow, 12, 2, 1).setValues([[true], [true]]);
+  tour.getRange(tRow, 1, 2, 1).setNotes([[DEMO_NOTE], [DEMO_NOTE]]);
+
+  const rows = bracketTestRows_(past, next);
+  entry.getRange(lastRowOf_(entry) + 1, 1, rows.length, rows[0].length).setValues(rows);
+  syncTourTabsQuiet_();
+  alert_('組み合わせ表のテスト用データを入れました。\n' +
+    `・${dateJa_(next)}：ミックス60組・女子24組（参加確定）\n` +
+    `・${dateJa_(past)}：ミックス40組（ブロック・順位を記録済み。作業表の「前回」に出ます）\n\n` +
+    `メニュー「組み合わせの作業表を作る・最新にする」で ${dateJa_(next)} を選んでください。`);
+}
+
+/* テスト用の申込一覧の行（名前はすべて架空） */
+function bracketTestRows_(past, next) {
+  const SUR = ['青木', '石川', '上田', '遠藤', '大野', '加藤', '木村', '工藤', '小池', '斉藤', '坂口', '島田', '杉山', '関', '高木', '竹内',
+    '千葉', '土屋', '寺田', '内藤', '中島', '西田', '野村', '橋本', '浜田', '平野', '福田', '藤井', '本田', '前川', '松尾', '三浦',
+    '宮本', '村上', '望月', '森田', '安田', '矢野', '横山', '和田'];
+  const MALE = ['一郎', '健太', '翔', '大輔', '誠', '拓也', '直樹', '浩', '亮', '修'];
+  const FEMALE = ['花子', '美咲', '由美', '恵', '彩', '香織', '真理', '幸', '陽子', '友美', '舞', '綾'];
+  const TEAMS = ['くまクラブ', 'ラリーズ', 'スマッシュ会', 'ピンポン同好会', 'みどりTTC', '水曜クラブ', '個人', 'さくら卓球', 'フォア会',
+    'ドライブ', 'カットマンズ', '日曜クラブ', 'サーブ隊', '個人', 'ループ', 'あおぞら'];
+  const at = (d, i) => new Date(d.getTime() - (30 - i * 0.4) * 864e5 + (i % 12) * 3600e3);
+  const rankOfI = (i, n) => RANK_OPTIONS[Math.floor(((i * 37) % n) * RANK_OPTIONS.length / n)];   // 申し込み順とランクを混ぜる
+  const row = (id, a, d, ev, team, s1, g1, s2, g2, rank, st, block, place) =>
+    [id, a, d, ev, team, s1, g1, s2, g2, `0901234${String(id.replace(/\D/g, '')).padStart(4, '0')}`, rank, st, st === ST_WAIT ? a : '',
+      '', false, '', false, false, '', st === ST_CANCEL ? a : '', 'LINE', '', '', block, place];
+  const out = [];
+  let no = 1;
+  const id = () => `TEST-B${String(no++).padStart(3, '0')}`;
+  const mixPair = i => [SUR[i % 40], MALE[(i * 7 + Math.floor(i / 40) * 3) % 10], SUR[(i * 3 + 11) % 40], FEMALE[(i * 5) % 12], TEAMS[(i * 5) % 16]];
+  const wdPair = i => [SUR[(i * 7 + 3) % 40], FEMALE[(i * 3) % 12], SUR[(i * 11 + 20) % 40], FEMALE[(i * 7 + 4) % 12], TEAMS[(i * 3 + 1) % 16]];
+
+  // 14日前の大会：ミックス40組（5ブロック×8組）。ブロック・順位つき
+  for (let i = 0; i < 40; i++) {
+    const [s1, g1, s2, g2, team] = mixPair(i);
+    out.push(row(id(), at(past, i), past, 'ミックスダブルス', team, s1, g1, s2, g2, rankOfI(i, 60), ST_OK, Math.floor(i / 8) + 1, ((i * 3) % 8) + 1));
+  }
+  // 10日後の大会：ミックス60組＋キャンセル待ち2・取消2、女子24組＋取消1
+  for (let i = 0; i < 64; i++) {
+    const [s1, g1, s2, g2, team] = mixPair(i);
+    const st = i < 60 ? (i === 13 || i === 27 ? ST_CANCEL : ST_OK) : i < 62 ? ST_WAIT : ST_OK;
+    out.push(row(id(), at(next, i), next, 'ミックスダブルス', team, s1, g1, s2, g2, rankOfI(i, 60), st, '', ''));
+  }
+  for (let i = 0; i < 25; i++) {
+    const [s1, g1, s2, g2, team] = wdPair(i);
+    out.push(row(id(), at(next, i), next, '女子ダブルス', team, s1, g1, s2, g2, rankOfI(i, 25), i === 6 ? ST_CANCEL : ST_OK, '', ''));
+  }
+  return out;
+}

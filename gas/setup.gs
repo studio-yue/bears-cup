@@ -103,6 +103,7 @@ function onOpen() {
     .addSeparator()
     .addItem('組み合わせの作業表を作る・最新にする', 'openBracketWork')
     .addItem('ブロック分け表・対戦表を作る（作業表のタブで）', 'makeBracketSheets')
+    .addItem('ブロックの下書きを入れる（作業表のタブで）', 'draftBlocks')
     .addItem('順位を申込一覧に記録する（作業表のタブで）', 'recordBracketResults')
     .addSeparator()
     .addItem('初期設定', 'setupSpreadsheet')
@@ -111,6 +112,7 @@ function onOpen() {
     .addSeparator()
     .addItem('テスト用データを入れる', 'seedDemoData')
     .addItem('締切テスト用の大会を足す', 'addDeadlineTestTours')
+    .addItem('組み合わせ表のテスト用データを入れる', 'seedBracketTestData')
     .addItem('テスト用データを消す', 'clearSamples')
     .addToUi();
 }
@@ -507,10 +509,7 @@ function clearSamples() {
     const last = lastRowOf_(sh, col);
     if (last < 2) return;
     const vals = sh.getRange(2, col, last - 1, 1).getValues();
-    for (let i = vals.length - 1; i >= 0; i--) {
-      const id = String(vals[i][0]);
-      if (id.startsWith('TEST-') || ids.has(id)) sh.deleteRow(i + 2);
-    }
+    deleteRowsWhere_(sh, vals.map(v => { const id = String(v[0]); return id.startsWith('TEST-') || ids.has(id); }));
   });
 
   const saved = ss.getSheetByName('保存内容');
@@ -523,7 +522,16 @@ function clearSamples() {
   const last = tour ? lastRowOf_(tour) : 1;
   if (last > 1) {
     const notes = tour.getRange(2, 1, last - 1, 1).getNotes();
-    for (let i = notes.length - 1; i >= 0; i--) if (notes[i][0] === DEMO_NOTE) tour.deleteRow(i + 2);
+    const dates = tour.getRange(2, 1, last - 1, 1).getValues();
+    const gone = {};
+    notes.forEach((n, i) => { if (n[0] === DEMO_NOTE && dates[i][0] instanceof Date) gone[dateKey_(dates[i][0])] = true; });
+    deleteRowsWhere_(tour, notes.map(n => n[0] === DEMO_NOTE));
+    // テスト用の大会の組み合わせ表のタブも消す
+    if (typeof bracketSheetsAll_ === 'function' && ss.getSheets) {
+      [BK_WORK_META, BK_PRINT_META].forEach(k => Object.entries(bracketSheetsAll_(ss, k)).forEach(([v, list]) => {
+        if (gone[v.split('|')[0]]) list.forEach(sh => ss.deleteSheet(sh));
+      }));
+    }
   }
   syncTourTabsQuiet_();
   alert_('テスト用のデータ（申し込み・大会・保存内容）を消しました。');
@@ -532,6 +540,17 @@ function clearSamples() {
 /* ─────────────────────────────
    共通の部品
 ───────────────────────────── */
+
+/* flags[i] が true の行（2行目から）を消す。続いている行はまとめて消す（1行ずつより速い） */
+function deleteRowsWhere_(sh, flags) {
+  for (let i = flags.length - 1; i >= 0; i--) {
+    if (!flags[i]) continue;
+    let j = i;
+    while (j > 0 && flags[j - 1]) j--;
+    sh.deleteRows(j + 2, i - j + 1);
+    i = j;
+  }
+}
 
 /* 見出しをそろえる。空のセルには見出しを入れ、違う見出しが入っていたら問題として返す（上書きしない） */
 function ensureHeaders_(sh, headers, row = 1) {
