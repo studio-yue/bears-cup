@@ -13,6 +13,7 @@
  *
  * ・作業表に申込IDのない行を足しても（当日の飛び入りなど）、その行は残り、組み合わせ表にも出る（申込一覧には書かない）
  * ・印刷用のタブ（ブロック分け・対戦表）は、別のファイル「ベアーズカップ 組み合わせ表（印刷用）」に作る（初回に自動で作る）
+ *   一度作ったあとは、作業表を手で直すと5分ごとの自動処理で作り直す（bracketAutoJob）
  *   開催日から7日たつと1時間ごとの処理で片付ける。作業表は消さない
  * ・試合順は、7・8・9組はこれまでの対戦表と同じ順番。それ以外の組数は自動で作る（2コートで同時に回せる順・
  *   （ ）は審判：そのとき試合をしていないチーム）
@@ -288,6 +289,7 @@ function makeBracketWork(tid, evKey) {
     const old = readWork_(sh);
     const { rows, removed } = mergeWork_(old, bracketRowsFor_(ctx, tid, evKey));
     writeWork_(sh, rows, old.length);
+    markBracketDirty_(sh);
     ss.setActiveSheet(sh);
     const lines = [`「${sh.getName()}」を${isNew ? '作りました' : '最新にしました'}（${rows.length}組）。`];
     if (removed.length) lines.push(`参加確定でなくなったため外した行：${removed.map(r => `${r[BK.label]}（${r[BK.team]}）`).join('、')}`);
@@ -339,53 +341,153 @@ function writeWork_(sh, rows, oldCount) {
 
 /* ─────────────────────────────
    メニュー：ブロック分け表・対戦表を作る（作業表のタブで）
+   一度作ったあとは、作業表を手で直すと、5分ごとの自動処理（bracketAutoJob）が作り直す
 ───────────────────────────── */
 function makeBracketSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const work = ss.getActiveSheet();
   const key = metaOf_(work, BK_WORK_META);
   if (!key) return alert_('組み合わせの作業表のタブ（「組合せ 12/28 ミックス」のような名前）を開いてから、もう一度押してください。');
-  const [tid, evKey] = key.split('|');
-  const ev = evByKey_(evKey);
-  const rows = readWork_(work);
-  const { blocks, errors, unassigned } = assignBlocks_(rows);
-  if (errors.length) return alert_('作れませんでした。作業表を直してから、もう一度押してください。\n\n・' + errors.join('\n・'));
-  if (!blocks.length) return alert_('ブロックが1つも入っていません。作業表の「ブロック」列に 1, 2, 3 … を入れてください。');
-
-  // 自動で振った番号を作業表に書き戻して、並べ直す
-  writeWork_(work, sortWork_(rows), rows.length);
-
-  const court0 = bkNum_(work.getRange(BK_COURT_CELL).getValue()) || 1;
-  const [y, m, d] = tid.split('-').map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d, 3));   // 日本時間の正午
-  // 印刷用のタブは、別のファイル「ベアーズカップ 組み合わせ表（印刷用）」に作る（このファイルのタブが増えすぎないように）
-  const out = bracketFile_(true);
-  [ss, out].forEach(f => {
-    const list = bracketSheetsAll_(f, BK_PRINT_META)[key] || [];
-    list.forEach(s => f.deleteSheet(s));
-  });
-
-  // 大会の日付順に並べる（使い方のタブの次から）
-  let pos = out.getSheets().filter(s => { const v = metaOf_(s, BK_PRINT_META); return !v || v < key; }).length;
-  const put = name => {
-    let nm = name;
-    while (out.getSheetByName(nm)) nm += '（2）';
-    const sh = out.insertSheet(nm, pos++);
-    sh.addDeveloperMetadata(BK_PRINT_META, key);
-    sh.setTabColor('#A3C4AE');
-    return sh;
-  };
-  const grouping = put(`ブロック分け ${m}/${d} ${BK_SHORT[evKey]}`);
-  drawGrouping_(grouping, date, ev, blocks, court0);
-  blocks.forEach(b => drawBlock_(put(`対戦表 ${m}/${d} ${BK_LABEL[evKey]}${b.no}`), evKey, b, court0));
-
-  const saved = writeResults_(work);
+  const r = buildPrints_(ss, work, key, true);
+  if (r.error) return alert_(r.error);
+  ensureBracketTrigger_();
+  PropertiesService.getScriptProperties().setProperty(BK_PRINTED + key, '1');
   ss.setActiveSheet(work);
-  const lines = [`ブロック分け表と、${blocks.length}ブロック分の対戦表を、別のファイル「${out.getName()}」に作りました。`];
-  if (unassigned.length) lines.push(`⚠ ブロックが空欄のため、表に入れていないチーム：${unassigned.map(r => r[BK.label] || r[BK.team]).join('、')}`);
-  lines.push(`申込一覧のブロック列も更新しました（${saved}件）。`);
-  lines.push('印刷するときは、ファイル → 印刷 で「横向き」「幅に合わせる」を選んでください。');
-  showBracketLink_(lines, `${out.getUrl()}#gid=${grouping.getSheetId()}`);
+  const lines = [`ブロック分け表と、${r.blocks}ブロック分の対戦表を、別のファイル「${r.fileName}」に作りました。`,
+    'このあと作業表を直すと、5分ほどで自動で作り直されます（すぐ反映したいときは、もう一度このメニューを押してください）。'];
+  if (r.unassigned.length) lines.push(`⚠ ブロックが空欄のため、表に入れていないチーム：${r.unassigned.join('、')}`);
+  lines.push(`申込一覧のブロック列も更新しました（${r.saved}件）。`);
+  showBracketLink_(lines, r.url);
+}
+
+const BK_ROLE_META = 'bc_bracket_role';   // 印刷用のタブの役目：group（ブロック分け）／block:3（3ブロックの対戦表）
+const BK_DIRTY = 'BKD|';                  // スクリプト プロパティ：作業表が手で直された（値は時刻）
+const BK_PRINTED = 'BKP|';                // スクリプト プロパティ：一度表を作った作業表（自動の作り直しの対象）
+
+/* 作業表から、印刷用のファイルのタブを作る・作り直す。
+   manual：メニューから（作業表を番号つきで並べ直す）。自動のときは、入力中の人の邪魔をしないよう、空欄だった番号のセルだけ書く
+   タブは消さずに中身を書き直す（別のタブで開いている人の画面が消えないように）。いらなくなったブロックのタブだけ消す */
+function buildPrints_(ss, work, key, manual) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(manual ? 60000 : 1000)) return { error: 'ほかの作り直しの途中です。少し待ってから、もう一度押してください。' };
+  try {
+    PropertiesService.getScriptProperties().deleteProperty(BK_DIRTY + key);
+    const [tid, evKey] = key.split('|');
+    const ev = evByKey_(evKey);
+    const idx = readWorkIdx_(work);
+    const rows = idx.map(x => x.vals);
+    const before = rows.map(r => r[BK.no]);
+    const { blocks, errors, unassigned } = assignBlocks_(rows);
+    const out = bracketFile_(true);
+    const mine = () => (bracketSheetsAll_(out, BK_PRINT_META)[key] || []);
+    if (errors.length || !blocks.length) {
+      const why = errors.length ? errors : ['ブロックが1つも入っていません'];
+      const g = mine().find(s => metaOf_(s, BK_ROLE_META) === 'group');
+      if (g) g.getRange('A1').setValue(`⚠ 作業表に誤りがあるため、作り直しを止めています（下は前の内容）：${why.join('／')}`).setFontColor('#C62828');
+      return { error: errors.length
+        ? '作れませんでした。作業表を直してから、もう一度押してください。\n\n・' + errors.join('\n・')
+        : 'ブロックが1つも入っていません。作業表の「ブロック」列に 1, 2, 3 … を入れてください。' };
+    }
+
+    if (manual) writeWork_(work, sortWork_(rows), rows.length);
+    else idx.forEach((x, i) => { if (before[i] !== rows[i][BK.no]) work.getRange(x.row, BK.no + 1).setValue(rows[i][BK.no]); });
+
+    const court0 = bkNum_(work.getRange(BK_COURT_CELL).getValue()) || 1;
+    const [y, m, d] = tid.split('-').map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d, 3));   // 日本時間の正午
+
+    (bracketSheetsAll_(ss, BK_PRINT_META)[key] || []).forEach(s => ss.deleteSheet(s));   // 前の版でこのファイルに作ったタブ
+    const have = {};
+    mine().forEach(s => { const role = metaOf_(s, BK_ROLE_META); if (role && !have[role]) have[role] = s; else out.deleteSheet(s); });
+
+    const want = [{ role: 'group', name: `ブロック分け ${m}/${d} ${BK_SHORT[evKey]}` }]
+      .concat(blocks.map(b => ({ role: `block:${b.no}`, name: `対戦表 ${m}/${d} ${BK_LABEL[evKey]}${b.no}`, b })));
+    // この大会・種目のタブの位置：使い方のタブと、日付の早い大会のタブの次
+    const start = out.getSheets().filter(s => { const v = metaOf_(s, BK_PRINT_META); return !v || v < key; }).length;
+    const sheets = want.map((w, i) => {
+      let sh = have[w.role];
+      delete have[w.role];
+      if (sh) {
+        resetSheet_(sh);
+        if (sh.getName() !== w.name && !out.getSheetByName(w.name)) sh.setName(w.name);
+      } else {
+        let nm = w.name;
+        while (out.getSheetByName(nm)) nm += '（2）';
+        sh = out.insertSheet(nm, Math.min(start + i, out.getSheets().length));
+        sh.addDeveloperMetadata(BK_PRINT_META, key);
+        sh.addDeveloperMetadata(BK_ROLE_META, w.role);
+        sh.setTabColor('#A3C4AE');
+      }
+      return sh;
+    });
+    Object.values(have).forEach(s => out.deleteSheet(s));   // なくなったブロック
+    sheets.forEach((sh, i) => {
+      if (sh.getIndex() !== start + i + 1) { out.setActiveSheet(sh); out.moveActiveSheet(start + i + 1); }
+    });
+
+    drawGrouping_(sheets[0], date, ev, blocks, court0);
+    blocks.forEach((b, i) => drawBlock_(sheets[i + 1], evKey, b, court0));
+    const saved = writeResults_(work);
+    return {
+      blocks: blocks.length, saved, fileName: out.getName(),
+      unassigned: unassigned.map(r => r[BK.label] || r[BK.team]),
+      url: `${out.getUrl()}#gid=${sheets[0].getSheetId()}`,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* タブの中身・書式・結合・行の高さ・列の幅を最初の状態に戻す */
+function resetSheet_(sh) {
+  const nr = sh.getMaxRows(), nc = sh.getMaxColumns();
+  sh.getRange(1, 1, nr, nc).breakApart();
+  sh.clear();
+  sh.setRowHeights(1, nr, 21);
+  sh.setColumnWidths(1, nc, 100);
+}
+
+/* 作業表が手で直された（onSheetEdit から）。一度表を作った作業表だけ、自動の作り直しの印を付ける */
+function markBracketDirty_(sheet) {
+  const key = metaOf_(sheet, BK_WORK_META);
+  if (!key) return;
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(BK_PRINTED + key)) props.setProperty(BK_DIRTY + key, String(Date.now()));
+}
+
+/* 5分ごとのトリガー：直されてから1分以上たった作業表の表を作り直す（入力の途中で何度も作り直さないように） */
+function bracketAutoJob() {
+  const props = PropertiesService.getScriptProperties();
+  const all = props.getProperties();
+  const keys = Object.keys(all).filter(k => k.indexOf(BK_DIRTY) === 0 && Date.now() - Number(all[k]) >= 60e3);
+  if (!keys.length) return;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const works = bracketSheets_(ss, BK_WORK_META);
+  keys.forEach(k => {
+    const key = k.slice(BK_DIRTY.length);
+    const work = works[key];
+    if (!work) { props.deleteProperty(k); props.deleteProperty(BK_PRINTED + key); return; }   // 作業表を消した
+    try {
+      const r = buildPrints_(ss, work, key, false);
+      if (r.error) console.log('組み合わせ表の自動の作り直しを止めました', key, r.error);
+    } catch (err) {
+      console.error('組み合わせ表の自動の作り直しに失敗', key, err && err.stack ? err.stack : err);
+    }
+  });
+}
+
+function ensureBracketTrigger_() {
+  if (ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'bracketAutoJob')) return;
+  ScriptApp.newTrigger('bracketAutoJob').timeBased().everyMinutes(5).create();
+}
+
+/* 作業表の行と、シートの行番号 */
+function readWorkIdx_(sh) {
+  const last = sh.getLastRow();
+  if (last <= BK_HEAD_ROW) return [];
+  return sh.getRange(BK_HEAD_ROW + 1, 1, last - BK_HEAD_ROW, BK_COLS.length).getValues()
+    .map((vals, i) => ({ row: BK_HEAD_ROW + 1 + i, vals }))
+    .filter(x => x.vals.some(v => v !== '' && v !== null));
 }
 
 /* 印刷用のファイル（なければ作る）。ファイルのIDはスクリプト プロパティに覚える */
@@ -622,6 +724,7 @@ function draftBlocks() {
   const rows = readWork_(work);
   const n = draftBlocks_(rows, per);
   writeWork_(work, sortWork_(rows), rows.length);
+  markBracketDirty_(work);
   alert_(n ? `${n}組にブロックを入れました。入れ替えたいところを直してから「ブロック分け表・対戦表を作る」を押してください。` : 'ブロックが空欄のチームはありませんでした。');
 }
 

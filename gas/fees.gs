@@ -13,7 +13,11 @@
 function onSheetEdit(e) {
   try {
     const range = e && e.range;
-    if (!range || range.getSheet().getName() !== '申込一覧') return;
+    if (!range) return;
+    if (range.getSheet().getName() !== '申込一覧') {
+      try { markBracketDirty_(range.getSheet()); } catch (err) { console.error('組み合わせ表の印に失敗', err); }   // 組み合わせの作業表
+      return;
+    }
     if (range.getNumRows() !== 1 || range.getNumColumns() !== 1) return;   // 複数のセルの貼り付けは対象外（前の値が分からないため）
     if (range.getColumn() !== COL.status + 1 || range.getRow() < 2) return;
     if (String(e.value || '') !== ST_CANCEL || String(e.oldValue || '') === ST_CANCEL) return;
