@@ -12,7 +12,8 @@
  *     … 申込一覧の「ブロック」「順位」列に書く（次の大会の作業表の「前回のブロック-順位」に出る）
  *
  * ・作業表に申込IDのない行を足しても（当日の飛び入りなど）、その行は残り、組み合わせ表にも出る（申込一覧には書かない）
- * ・印刷用のタブ（ブロック分け・対戦表）は、開催日から7日たつと1時間ごとの処理で片付ける。作業表は消さない
+ * ・印刷用のタブ（ブロック分け・対戦表）は、別のファイル「ベアーズカップ 組み合わせ表（印刷用）」に作る（初回に自動で作る）
+ *   開催日から7日たつと1時間ごとの処理で片付ける。作業表は消さない
  * ・試合順は、7・8・9組はこれまでの対戦表と同じ順番。それ以外の組数は自動で作る（2コートで同時に回せる順・
  *   （ ）は審判：そのとき試合をしていないチーム）
  */
@@ -357,27 +358,85 @@ function makeBracketSheets() {
   const court0 = bkNum_(work.getRange(BK_COURT_CELL).getValue()) || 1;
   const [y, m, d] = tid.split('-').map(Number);
   const date = new Date(Date.UTC(y, m - 1, d, 3));   // 日本時間の正午
-  Object.entries(bracketSheetsAll_(ss, BK_PRINT_META)).forEach(([k, list]) => { if (k === key) list.forEach(s => ss.deleteSheet(s)); });
+  // 印刷用のタブは、別のファイル「ベアーズカップ 組み合わせ表（印刷用）」に作る（このファイルのタブが増えすぎないように）
+  const out = bracketFile_(true);
+  [ss, out].forEach(f => {
+    const list = bracketSheetsAll_(f, BK_PRINT_META)[key] || [];
+    list.forEach(s => f.deleteSheet(s));
+  });
 
-  let pos = work.getIndex();
+  // 大会の日付順に並べる（使い方のタブの次から）
+  let pos = out.getSheets().filter(s => { const v = metaOf_(s, BK_PRINT_META); return !v || v < key; }).length;
   const put = name => {
     let nm = name;
-    while (ss.getSheetByName(nm)) nm += '（2）';
-    const sh = ss.insertSheet(nm, pos++);
+    while (out.getSheetByName(nm)) nm += '（2）';
+    const sh = out.insertSheet(nm, pos++);
     sh.addDeveloperMetadata(BK_PRINT_META, key);
     sh.setTabColor('#A3C4AE');
     return sh;
   };
-  drawGrouping_(put(`ブロック分け ${m}/${d} ${BK_SHORT[evKey]}`), date, ev, blocks, court0);
+  const grouping = put(`ブロック分け ${m}/${d} ${BK_SHORT[evKey]}`);
+  drawGrouping_(grouping, date, ev, blocks, court0);
   blocks.forEach(b => drawBlock_(put(`対戦表 ${m}/${d} ${BK_LABEL[evKey]}${b.no}`), evKey, b, court0));
 
   const saved = writeResults_(work);
   ss.setActiveSheet(work);
-  const lines = [`ブロック分け表と、${blocks.length}ブロック分の対戦表を作りました（作業表のタブの右に並んでいます）。`];
-  if (unassigned.length) lines.push(`\n⚠ ブロックが空欄のため、表に入れていないチーム：${unassigned.map(r => r[BK.label] || r[BK.team]).join('、')}`);
-  lines.push(`\n申込一覧のブロック列も更新しました（${saved}件）。`);
-  lines.push('\n印刷するときは、ファイル → 印刷 で「横向き」「幅に合わせる」を選んでください。');
-  alert_(lines.join(''));
+  const lines = [`ブロック分け表と、${blocks.length}ブロック分の対戦表を、別のファイル「${out.getName()}」に作りました。`];
+  if (unassigned.length) lines.push(`⚠ ブロックが空欄のため、表に入れていないチーム：${unassigned.map(r => r[BK.label] || r[BK.team]).join('、')}`);
+  lines.push(`申込一覧のブロック列も更新しました（${saved}件）。`);
+  lines.push('印刷するときは、ファイル → 印刷 で「横向き」「幅に合わせる」を選んでください。');
+  showBracketLink_(lines, `${out.getUrl()}#gid=${grouping.getSheetId()}`);
+}
+
+/* 印刷用のファイル（なければ作る）。ファイルのIDはスクリプト プロパティに覚える */
+const BK_FILE_PROP = 'BRACKET_FILE_ID';
+function bracketFile_(create) {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty(BK_FILE_PROP);
+  if (id) {
+    try { return SpreadsheetApp.openById(id); } catch (e) { /* 消された・開けない → 作り直す */ }
+  }
+  if (!create) return null;
+  const f = SpreadsheetApp.create('ベアーズカップ 組み合わせ表（印刷用）');
+  f.setSpreadsheetLocale('ja_JP');
+  f.setSpreadsheetTimeZone('Asia/Tokyo');
+  const first = f.getSheets()[0].setName('使い方');
+  first.getRange(1, 1, 6, 1).setValues([
+    ['ベアーズカップ 組み合わせ表（印刷用）'],
+    ['このファイルは、申込のスプレッドシートのメニュー「ブロック分け表・対戦表を作る」で自動で作られます。'],
+    ['ブロックや番号を直すときは、申込のスプレッドシートの作業表（「組合せ 12/28 ミックス」のタブ）で直して、もう一度「ブロック分け表・対戦表を作る」を押してください（ここのタブが作り直されます）。'],
+    ['開催日から7日たった大会のタブは、自動で消えます。'],
+    ['このファイルはゴミ箱に入れないでください（入れてしまったときは、ゴミ箱から戻してください）。'],
+    ['印刷：対戦表のタブを開いて、ファイル → 印刷 →「横向き」「幅に合わせる」'],
+  ]);
+  first.getRange('A1').setFontWeight('bold').setFontSize(14);
+  first.setColumnWidth(1, 900);
+  first.getRange('A2:A6').setWrap(true);
+  props.setProperty(BK_FILE_PROP, f.getId());
+  return f;
+}
+
+/* メッセージと「開く」ボタンの画面（アラートにはリンクを置けないため） */
+function showBracketLink_(lines, url) {
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const html = `<!DOCTYPE html><html><head><base target="_top"><style>
+  body{font-family:sans-serif;font-size:14px;color:#1a1a1a;margin:0;padding:4px 2px}
+  p{margin:0 0 10px;white-space:pre-wrap}
+  a.btn{display:inline-block;margin-top:6px;padding:10px 16px;font-weight:bold;border-radius:6px;background:#1a1a1a;color:#fff;text-decoration:none}
+  button{margin-left:8px;padding:10px 16px;font-size:14px;border:0;border-radius:6px;background:#eee;cursor:pointer}
+</style></head><body>
+  ${lines.map(l => `<p>${esc(l)}</p>`).join('')}
+  <a class="btn" href="${esc(url)}" target="_blank" rel="noopener" onclick="setTimeout(function(){google.script.host.close()},300)">組み合わせ表を開く（新しいタブ）</a>
+  <button onclick="google.script.host.close()">閉じる</button>
+</body></html>`;
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(460).setHeight(300), '組み合わせ表');
+}
+
+/* メニュー：組み合わせ表（印刷用）のファイルを開く */
+function openBracketFile() {
+  const f = bracketFile_(false);
+  if (!f) return alert_('まだ組み合わせ表を作っていません。作業表のタブで「ブロック分け表・対戦表を作る」を押すと、ファイルができます。');
+  showBracketLink_(['組み合わせ表（印刷用）のファイルを開きます。'], f.getUrl());
 }
 
 function courtsOf_(court0, block) {
@@ -539,10 +598,11 @@ function bracketSheetsAll_(ss, key) {
 
 /* 開催日から7日すぎた大会の印刷用タブを消す（hourlyJob から） */
 function cleanBracketPrints_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
   const limit = dateKey_(new Date(Date.now() - VIEW_KEEP_DAYS * 864e5));
-  Object.entries(bracketSheetsAll_(ss, BK_PRINT_META)).forEach(([k, list]) => {
-    if (k.split('|')[0] < limit) list.forEach(s => ss.deleteSheet(s));
+  [SpreadsheetApp.getActiveSpreadsheet(), bracketFile_(false)].filter(Boolean).forEach(f => {
+    Object.entries(bracketSheetsAll_(f, BK_PRINT_META)).forEach(([k, list]) => {
+      if (k.split('|')[0] < limit) list.forEach(s => f.deleteSheet(s));
+    });
   });
 }
 

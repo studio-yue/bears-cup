@@ -105,6 +105,7 @@ function onOpen() {
     .addItem('ブロック分け表・対戦表を作る（作業表のタブで）', 'makeBracketSheets')
     .addItem('ブロックの下書きを入れる（作業表のタブで）', 'draftBlocks')
     .addItem('順位を申込一覧に記録する（作業表のタブで）', 'recordBracketResults')
+    .addItem('組み合わせ表（印刷用）のファイルを開く', 'openBracketFile')
     .addSeparator()
     .addItem('初期設定', 'setupSpreadsheet')
     .addItem('フォームを作る', 'setupForms')
@@ -528,9 +529,11 @@ function clearSamples() {
     deleteRowsWhere_(tour, notes.map(n => n[0] === DEMO_NOTE));
     // テスト用の大会の組み合わせ表のタブも消す
     if (typeof bracketSheetsAll_ === 'function' && ss.getSheets) {
-      [BK_WORK_META, BK_PRINT_META].forEach(k => Object.entries(bracketSheetsAll_(ss, k)).forEach(([v, list]) => {
-        if (gone[v.split('|')[0]]) list.forEach(sh => ss.deleteSheet(sh));
-      }));
+      [ss, bracketFile_(false)].filter(Boolean).forEach(f => {
+        [BK_WORK_META, BK_PRINT_META].forEach(k => Object.entries(bracketSheetsAll_(f, k)).forEach(([v, list]) => {
+          if (gone[v.split('|')[0]]) list.forEach(sh => f.deleteSheet(sh));
+        }));
+      });
     }
   }
   syncTourTabsQuiet_();
