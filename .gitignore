@@ -12,3 +12,6 @@ secrets*
 
 .DS_Store
 node_modules/
+
+# 運営からもらった実データ（個人情報）。リポジトリには入れない
+private/
