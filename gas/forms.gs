@@ -460,6 +460,7 @@ function onContactFormSubmit(e) {
 function hourlyJob() {
   try { refreshEntryForm_(); } catch (err) { console.error('フォームの更新に失敗', err && err.stack ? err.stack : err); }
   syncTourTabsQuiet_();
+  try { cleanBracketPrints_(); } catch (err) { console.error('組み合わせ表の片付けに失敗', err && err.stack ? err.stack : err); }
   try { sendFeeRemindersIfDue_(new Date()); } catch (err) { console.error('キャンセル料の催促に失敗', err && err.stack ? err.stack : err); }
   try { sendDigestIfDue_(new Date()); } catch (err) { console.error('まとめ通知に失敗', err && err.stack ? err.stack : err); }
 }

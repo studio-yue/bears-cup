@@ -1,0 +1,547 @@
+/**
+ * 組み合わせ表（ブロック分け・対戦表）
+ *
+ * 流れ（運営）：
+ *  1. メニュー「組み合わせの作業表を作る・最新にする」… 大会と種目を選ぶと「組合せ 12/28 ミックス」タブができる
+ *     参加確定のチームが並ぶ（チーム名・姓・姓・申告ランク・前回の大会と前回のブロック-順位）
+ *     運営は「ブロック」「番号」を入れる（番号は空欄なら自動で振る）。もう一度実行しても、入れた内容は残る（申込IDで照合）
+ *  2. 作業表のタブを開いて、メニュー「ブロック分け表・対戦表を作る」
+ *     … 「ブロック分け 12/28 ミックス」タブと、ブロックごとの「対戦表 12/28 ミックスW-1」タブ（本部提出用）ができる
+ *       ブロックは申込一覧の「ブロック」列にも書く
+ *  3. 大会のあと、作業表の「順位」を入れて、メニュー「順位を申込一覧に記録する」
+ *     … 申込一覧の「ブロック」「順位」列に書く（次の大会の作業表の「前回のブロック-順位」に出る）
+ *
+ * ・作業表に申込IDのない行を足しても（当日の飛び入りなど）、その行は残り、組み合わせ表にも出る（申込一覧には書かない）
+ * ・印刷用のタブ（ブロック分け・対戦表）は、開催日から7日たつと1時間ごとの処理で片付ける。作業表は消さない
+ * ・試合順は、7・8・9組はこれまでの対戦表と同じ順番。それ以外の組数は自動で作る（2コートで同時に回せる順・
+ *   （ ）は審判：そのとき試合をしていないチーム）
+ */
+
+const BK_WORK_META = 'bc_bracket_work';
+const BK_PRINT_META = 'bc_bracket_print';
+const BK_SHORT = { wd: '女子', mix: 'ミックス' };            // タブ名に使う種目の短い名前
+const BK_LABEL = { wd: '女子W-', mix: 'ミックスW-' };        // 対戦表の左上（例：ミックスW-1）
+const BK_MAX = 12;                                            // 1ブロックの最大の組数
+const BK_RULE = '試合得点→勝(〇)＝２点、棄権勝(W/O→W)＝２点　　敗(×)＝1点、棄権負(W/O→L)＝0点';
+
+/* 作業表の列（1始まり）。A〜D は運営が入力する */
+const BK_HEAD_ROW = 5;
+const BK_COLS = ['ブロック', '番号', '順位', '対戦表の名前', 'チーム名', '申告ランク', '前回の大会', '前回のブロック-順位', '申込経路', '受付日時', '申込ID'];
+const BK = { block: 0, no: 1, place: 2, label: 3, team: 4, rank: 5, prevDate: 6, prevResult: 7, route: 8, at: 9, id: 10 };
+const BK_COURT_CELL = 'E3';   // 1ブロック目のコート番号
+
+/* これまでの対戦表の試合順（（ ）は審判） */
+const MATCH_ORDERS = {
+  7: '2-7(4) 3-6(1) 4-5(2) 1-7(3) 2-5(6) 3-4(7) 1-6(2) 5-7(4) 2-3(6) 1-5(7) 4-6(2) 3-7(5) 1-4(6) 3-5(7) 2-6(4) 1-3(5) 2-4(1) 6-7(3) 1-2(5) 4-7(3) 5-6(1)',
+  8: '1-8(3) 2-7(5) 3-6(1) 4-5(8) 1-7(2) 6-8(4) 2-5(6) 3-4(7) 1-6(8) 5-7(3) 4-8(1) 2-3(5) 1-5(7) 4-6(2) 3-7(4) 2-8(6) 1-4(2) 3-5(7) 2-6(1) 7-8(5) 1-3(8) 2-4(6) 5-8(3) 6-7(4) 1-2(7) 3-8(5) 4-7(2) 5-6(3)',
+  9: '2-9(5) 3-8(6) 4-7(9) 5-6(2) 1-9(8) 2-7(4) 3-6(1) 4-5(7) 1-8(3) 7-9(6) 2-5(1) 3-4(8) 1-7(2) 6-8(3) 5-9(7) 2-3(4) 1-6(9) 5-7(2) 4-8(6) 3-9(7) 1-5(8) 4-6(9) 3-7(5) 2-8(6) 1-4(9) 3-5(8) 2-6(1) 8-9(4) 1-3(5) 2-4(7) 6-9(1) 7-8(3) 1-2(5) 4-9(3) 5-8(2) 6-7(4)',
+};
+
+/* ─────────────────────────────
+   試合順
+───────────────────────────── */
+function parseOrder_(s) {
+  const out = [];
+  const re = /(\d+)-(\d+)\((\d+)\)/g;
+  let m;
+  while ((m = re.exec(s))) out.push({ a: Number(m[1]), b: Number(m[2]), ref: Number(m[3]) });
+  return out;
+}
+
+function matchOrder_(n) {
+  return MATCH_ORDERS[n] ? parseOrder_(MATCH_ORDERS[n]) : generateOrder_(n);
+}
+
+/* 総当たりの試合順を作る：2コートで同時にできる2試合ずつ。続けて試合にならないように、休みの長いチームから。
+   審判は、その2試合に出ていないチームから、審判の少ない順に。
+   組み方によっては最後に同時にできない試合が残るので、並べ方を少しずつ変えて何度か試し、いちばん良いものを使う
+   （毎回同じ結果になるように、乱数の種は固定） */
+function generateOrder_(n) {
+  let best = null;
+  let seed = 1;
+  const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let tryNo = 0; tryNo < 300; tryNo++) {
+    const r = orderOnce_(n, tryNo === 0 ? () => 0 : rand);
+    if (!best || r.bad < best.bad) best = r;
+    if (best.bad === 0) break;
+  }
+  return best.order;
+}
+
+function orderOnce_(n, rand) {
+  const left = [];
+  for (let a = 1; a <= n; a++) for (let b = a + 1; b <= n; b++) left.push([a, b]);
+  const last = Array(n + 1).fill(0);   // 最後に試合をした枠
+  const refs = Array(n + 1).fill(0);
+  const order = [];
+  let bad = 0;
+  for (let slot = 1; left.length; slot++) {
+    const pick = [];
+    for (let court = 0; court < 2; court++) {
+      const busy = pick.reduce((s, m) => s.concat(m), []);
+      let best = -1, bestScore = -Infinity;
+      left.forEach((m, i) => {
+        if (busy.includes(m[0]) || busy.includes(m[1])) return;
+        const score = m.reduce((s, t) => s + (last[t] && last[t] === slot - 1 ? -100 : slot - last[t]), 0) + rand() * 1.5;
+        if (score > bestScore) { best = i; bestScore = score; }
+      });
+      if (best < 0) break;
+      pick.push(left.splice(best, 1)[0]);
+    }
+    if (n >= 4 && pick.length < 2 && left.length) bad += 1000;   // 途中で1試合だけの枠ができた
+    const playing = pick.reduce((s, m) => s.concat(m), []);
+    playing.forEach(t => { if (last[t] && last[t] === slot - 1) bad++; });   // 続けて試合
+    const free = [];
+    for (let t = 1; t <= n; t++) if (!playing.includes(t)) free.push(t);
+    pick.forEach(m => {
+      free.sort((x, y) => refs[x] - refs[y] || x - y);
+      const ref = free.shift() || 0;
+      if (ref) refs[ref]++;
+      order.push({ a: m[0], b: m[1], ref });
+      last[m[0]] = last[m[1]] = slot;
+    });
+  }
+  return { order, bad };
+}
+
+/* 「7組　2－7（4）　3－6（1）…」を、1行 perLine 試合ずつに分けた文字の配列 */
+function orderLines_(n, order, perLine = 9) {
+  const items = order.map(m => `${m.a}－${m.b}${m.ref ? `（${m.ref}）` : ''}`);
+  const lines = [];
+  for (let i = 0; i < items.length; i += perLine) lines.push(items.slice(i, i + perLine).join('　'));
+  return lines.map((l, i) => (i === 0 ? `${n}組　　${l}` : `　　　　${l}`));
+}
+
+/* ─────────────────────────────
+   作業表の中身（シートに触らない部分）
+───────────────────────────── */
+const RANK_SORT = ['A', 'AB', 'B', 'BC', 'C', 'CD', 'D'];
+
+/* 申込一覧から、その大会・種目の参加確定のチーム（作業表の行の形） */
+function bracketRowsFor_(ctx, tid, evKey) {
+  const me = ctx.entries.filter(x => x.tid === tid && x.ev && x.ev.key === evKey && x.status === ST_OK);
+  const past = ctx.entries.filter(x => x.tid && x.tid < tid && x.ev && x.ev.key === evKey && x.status === ST_OK)
+    .sort((a, b) => (a.tid < b.tid ? 1 : a.tid > b.tid ? -1 : 0));   // 新しい大会から
+  return me.map(x => {
+    const r = x.r;
+    const key = pairKey_(p1Of_(r), p2Of_(r));
+    const prev = past.find(p => pairKey_(p1Of_(p.r), p2Of_(p.r)) === key);
+    let prevDate = '', prevResult = '';
+    if (prev) {
+      const [y, m, d] = prev.tid.split('-').map(Number);
+      prevDate = (tid.slice(0, 4) === String(y) ? '' : `${y}/`) + `${m}/${d}`;
+      const b = String(prev.r[COL.block]).trim(), p = String(prev.r[COL.place]).trim();
+      prevResult = b || p ? `${b}-${p}` : '記録なし';
+    }
+    const row = Array(BK_COLS.length).fill('');
+    row[BK.label] = [String(r[COL.p1s]).trim(), String(r[COL.p2s]).trim()].filter(Boolean).join('・');
+    row[BK.team] = String(r[COL.team]);
+    row[BK.rank] = String(r[COL.rank]);
+    row[BK.prevDate] = prevDate;
+    row[BK.prevResult] = prevResult;
+    row[BK.route] = String(r[COL.route]);
+    row[BK.at] = r[COL.at];
+    row[BK.id] = x.id;
+    return row;
+  });
+}
+
+/* 今の作業表の行 old と、申込一覧から作った行 fresh をまとめる
+   ・申込IDが同じ行は、運営の入力（ブロック・番号・順位・対戦表の名前）を残す
+   ・申込IDのない行（運営が足した行）はそのまま残す
+   ・参加確定でなくなった申し込みの行は消す（removed に入れて知らせる） */
+function mergeWork_(old, fresh) {
+  const byId = {};
+  old.forEach(r => { const id = String(r[BK.id]).trim(); if (id) byId[id] = r; });
+  const freshIds = {};
+  const rows = fresh.map(r => {
+    const id = String(r[BK.id]);
+    freshIds[id] = true;
+    const o = byId[id];
+    if (!o) return r.slice();
+    const out = r.slice();
+    [BK.block, BK.no, BK.place].forEach(c => { out[c] = o[c]; });
+    if (String(o[BK.label]).trim()) out[BK.label] = o[BK.label];
+    return out;
+  });
+  const manual = old.filter(r => !String(r[BK.id]).trim() && (String(r[BK.label]).trim() || String(r[BK.team]).trim()));
+  const removed = old.filter(r => { const id = String(r[BK.id]).trim(); return id && !freshIds[id]; });
+  return { rows: sortWork_(rows.concat(manual)), removed };
+}
+
+/* ブロック → 番号 → 申告ランク → 受付順（ブロックが空の行は下に） */
+function sortWork_(rows) {
+  const num = v => { const n = bkNum_(v); return n || 1e9; };
+  const rk = v => { const i = RANK_SORT.indexOf(String(v).trim()); return i < 0 ? 99 : i; };
+  const at = v => (v instanceof Date ? v.getTime() : 9e15);
+  return rows.slice().sort((a, b) =>
+    num(a[BK.block]) - num(b[BK.block]) || num(a[BK.no]) - num(b[BK.no]) ||
+    rk(a[BK.rank]) - rk(b[BK.rank]) || at(a[BK.at]) - at(b[BK.at]));
+}
+
+/* 「1」「１」「W-1」「1ブロック」→ 1。数がなければ 0 */
+function bkNum_(v) {
+  const m = /\d+/.exec(nfkc_(v));
+  return m ? Number(m[0]) : 0;
+}
+
+/* 作業表の行 → ブロックごとの組。番号が空欄の行には、空いている小さい番号を振る（rows の番号も書き換える）
+   返す形：{ blocks: [{ no, size, slots: [行 or null] }], errors: [], unassigned: [行] } */
+function assignBlocks_(rows) {
+  const groups = {};
+  const unassigned = [];
+  const errors = [];
+  rows.forEach(r => {
+    if (!String(r[BK.label]).trim() && !String(r[BK.team]).trim()) return;
+    const b = bkNum_(r[BK.block]);
+    if (!b) { unassigned.push(r); return; }
+    (groups[b] = groups[b] || []).push(r);
+  });
+  const blocks = Object.keys(groups).map(Number).sort((a, b) => a - b).map(b => {
+    const list = groups[b];
+    const used = {};
+    list.forEach(r => {
+      const n = bkNum_(r[BK.no]);
+      if (!n) return;
+      if (used[n]) errors.push(`${b}ブロックの番号${n}が2つあります（${used[n][BK.label]}／${r[BK.label]}）`);
+      else used[n] = r;
+    });
+    let next = 1;
+    list.forEach(r => {
+      if (bkNum_(r[BK.no])) return;
+      while (used[next]) next++;
+      r[BK.no] = next;
+      used[next] = r;
+    });
+    const size = Math.max(list.length, ...Object.keys(used).map(Number));
+    if (size > BK_MAX) errors.push(`${b}ブロックが${size}組になっています（1ブロック${BK_MAX}組まで）`);
+    const slots = [];
+    for (let i = 1; i <= size; i++) slots.push(used[i] || null);
+    return { no: b, size, slots };
+  });
+  return { blocks, errors, unassigned };
+}
+
+/* ─────────────────────────────
+   メニュー：組み合わせの作業表を作る・最新にする
+───────────────────────────── */
+function openBracketWork() {
+  let tours;
+  try {
+    const ctx = load_();
+    const limit = dateKey_(new Date(Date.now() - 30 * 864e5));
+    tours = ctx.tours.filter(t => t.id >= limit).map(t => ({ id: t.id, label: dateJa_(t.date) }));
+  } catch (err) {
+    return alert_(err instanceof ApiError ? err.payload.message : '大会を読み込めませんでした。');
+  }
+  if (!tours.length) return alert_('作業表を作れる大会がありません（開催日が30日以内の大会だけ選べます）。');
+  const today = todayKey_();
+  const pre = (tours.find(t => t.id >= today) || tours[tours.length - 1]).id;
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const html = `<!DOCTYPE html><html><head><base target="_top"><style>
+  body{font-family:sans-serif;font-size:14px;margin:0;padding:4px 2px;color:#1a1a1a}
+  label{display:block;margin:12px 0 4px;font-weight:bold}
+  select{width:100%;font-size:14px;padding:6px}
+  .radio{display:flex;gap:16px}.radio label{font-weight:normal;margin:0;display:flex;gap:4px;align-items:center}
+  button{margin-top:18px;padding:10px 16px;font-size:14px;font-weight:bold;border:0;border-radius:6px;background:#1a1a1a;color:#fff;cursor:pointer}
+  button[disabled]{opacity:.5}.sub{background:#eee;color:#1a1a1a;font-weight:normal}
+  #msg{margin-top:12px;padding:8px;border-radius:6px;display:none;white-space:pre-wrap}
+  #msg.ok{display:block;background:#e7f6ec}#msg.ng{display:block;background:#fde2e2}
+  .hint{color:#8a8a86;font-size:12px}
+</style></head><body>
+  <label>大会</label><select id="tid">${tours.map(t => `<option value="${esc(t.id)}"${t.id === pre ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}</select>
+  <label>種目</label><div class="radio">
+    ${EVENT_DEFS.map((e, i) => `<label><input type="radio" name="ev" value="${e.key}"${i === EVENT_DEFS.length - 1 ? ' checked' : ''}>${esc(e.name)}</label>`).join('')}
+  </div>
+  <p class="hint">すでに作業表があるときは、申し込みの変更を取り込んで最新にします。入力したブロック・番号・順位はそのまま残ります。</p>
+  <button id="go">作る・最新にする</button>
+  <button class="sub" onclick="google.script.host.close()">閉じる</button>
+  <div id="msg"></div>
+<script>
+  const go = document.getElementById('go'), msg = document.getElementById('msg');
+  go.onclick = () => {
+    go.disabled = true; msg.className = '';
+    const ev = document.querySelector('input[name=ev]:checked').value;
+    google.script.run.withSuccessHandler(r => {
+      go.disabled = false;
+      msg.className = r.result === 'ok' ? 'ok' : 'ng'; msg.textContent = r.message;
+    }).withFailureHandler(e => {
+      go.disabled = false; msg.className = 'ng'; msg.textContent = '作れませんでした：' + (e && e.message ? e.message : e);
+    }).makeBracketWork(document.getElementById('tid').value, ev);
+  };
+</script></body></html>`;
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(420).setHeight(330), '組み合わせの作業表を作る・最新にする');
+}
+
+/* 入力画面から呼ばれる */
+function makeBracketWork(tid, evKey) {
+  try {
+    const ev = evByKey_(evKey);
+    const ctx = load_();
+    const t = ctx.tourById(tid);
+    if (!t || !ev) return { result: 'error', message: '大会または種目が見つかりません。' };
+    const ss = ctx.ss;
+    let sh = bracketSheets_(ss, BK_WORK_META)[`${tid}|${evKey}`];
+    const isNew = !sh;
+    if (isNew) sh = buildWorkSheet_(ss, t, ev);
+    const old = readWork_(sh);
+    const { rows, removed } = mergeWork_(old, bracketRowsFor_(ctx, tid, evKey));
+    writeWork_(sh, rows, old.length);
+    ss.setActiveSheet(sh);
+    const lines = [`「${sh.getName()}」を${isNew ? '作りました' : '最新にしました'}（${rows.length}組）。`];
+    if (removed.length) lines.push(`参加確定でなくなったため外した行：${removed.map(r => `${r[BK.label]}（${r[BK.team]}）`).join('、')}`);
+    lines.push('ブロックと番号を入れたら、このタブを開いたまま、メニュー「ブロック分け表・対戦表を作る」を押してください。');
+    return { result: 'ok', message: lines.join('\n') };
+  } catch (err) {
+    if (err instanceof ApiError) return err.payload;
+    console.error(err && err.stack ? err.stack : err);
+    return { result: 'error', message: '作業表を作れませんでした：' + (err && err.message ? err.message : err) };
+  }
+}
+
+function buildWorkSheet_(ss, t, ev) {
+  const [, m, d] = t.id.split('-').map(Number);
+  let name = `組合せ ${m}/${d} ${BK_SHORT[ev.key]}`;
+  while (ss.getSheetByName(name)) name += '（2）';
+  const sh = ss.insertSheet(name, ss.getSheets().length);
+  sh.addDeveloperMetadata(BK_WORK_META, `${t.id}|${ev.key}`);
+  sh.setTabColor('#4A7C59');
+  sh.getRange('A1').setValue(`${dateJa_(t.date)}　${ev.name}　組み合わせの作業表`).setFontWeight('bold').setFontSize(14);
+  sh.getRange('A2').setValue('黒い見出しの列（ブロック・番号・順位・対戦表の名前）を入力します。番号は空欄なら自動で振ります。チームを足すときは、いちばん下の行に書けば組み合わせ表に出ます（申込一覧には入りません）。選手が変わったときは「対戦表の名前」を消してから最新にすると入り直します。')
+    .setFontColor(COLORS.headAuto);
+  sh.getRange('D3').setValue('1ブロック目のコート番号').setHorizontalAlignment('right');
+  sh.getRange(BK_COURT_CELL).setValue(1).setBackground(COLORS.inputBg).setHorizontalAlignment('left');
+  sh.getRange(BK_HEAD_ROW, 1, 1, BK_COLS.length).setValues([BK_COLS]);
+  styleHeader_(sh, BK_COLS.length, [1, 2, 3, 4], BK_HEAD_ROW);
+  widths_(sh, [70, 50, 50, 130, 150, 80, 80, 110, 80, 130, 90]);
+  sh.setFrozenRows(BK_HEAD_ROW);
+  return sh;
+}
+
+function readWork_(sh) {
+  const last = sh.getLastRow();
+  if (last <= BK_HEAD_ROW) return [];
+  return sh.getRange(BK_HEAD_ROW + 1, 1, last - BK_HEAD_ROW, BK_COLS.length).getValues()
+    .filter(r => r.some(v => v !== '' && v !== null));
+}
+
+function writeWork_(sh, rows, oldCount) {
+  const top = BK_HEAD_ROW + 1;
+  const clear = Math.max(oldCount, sh.getLastRow() - BK_HEAD_ROW, 1);
+  sh.getRange(top, 1, clear, BK_COLS.length).clearContent();
+  if (rows.length) sh.getRange(top, 1, rows.length, BK_COLS.length).setValues(rows);
+  const n = Math.max(rows.length + 20, 40);
+  sh.getRange(top, 1, n, 4).setBackground(COLORS.inputBg);
+  sh.getRange(top, BK.at + 1, n, 1).setNumberFormat('yyyy/mm/dd hh:mm');
+  sh.getRange(top, 1, n, 3).setHorizontalAlignment('center');
+}
+
+/* ─────────────────────────────
+   メニュー：ブロック分け表・対戦表を作る（作業表のタブで）
+───────────────────────────── */
+function makeBracketSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const work = ss.getActiveSheet();
+  const key = metaOf_(work, BK_WORK_META);
+  if (!key) return alert_('組み合わせの作業表のタブ（「組合せ 12/28 ミックス」のような名前）を開いてから、もう一度押してください。');
+  const [tid, evKey] = key.split('|');
+  const ev = evByKey_(evKey);
+  const rows = readWork_(work);
+  const { blocks, errors, unassigned } = assignBlocks_(rows);
+  if (errors.length) return alert_('作れませんでした。作業表を直してから、もう一度押してください。\n\n・' + errors.join('\n・'));
+  if (!blocks.length) return alert_('ブロックが1つも入っていません。作業表の「ブロック」列に 1, 2, 3 … を入れてください。');
+
+  // 自動で振った番号を作業表に書き戻して、並べ直す
+  writeWork_(work, sortWork_(rows), rows.length);
+
+  const court0 = bkNum_(work.getRange(BK_COURT_CELL).getValue()) || 1;
+  const [y, m, d] = tid.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d, 3));   // 日本時間の正午
+  Object.entries(bracketSheetsAll_(ss, BK_PRINT_META)).forEach(([k, list]) => { if (k === key) list.forEach(s => ss.deleteSheet(s)); });
+
+  let pos = work.getIndex();
+  const put = name => {
+    let nm = name;
+    while (ss.getSheetByName(nm)) nm += '（2）';
+    const sh = ss.insertSheet(nm, pos++);
+    sh.addDeveloperMetadata(BK_PRINT_META, key);
+    sh.setTabColor('#A3C4AE');
+    return sh;
+  };
+  drawGrouping_(put(`ブロック分け ${m}/${d} ${BK_SHORT[evKey]}`), date, ev, blocks, court0);
+  blocks.forEach(b => drawBlock_(put(`対戦表 ${m}/${d} ${BK_LABEL[evKey]}${b.no}`), evKey, b, court0));
+
+  const saved = writeResults_(work);
+  ss.setActiveSheet(work);
+  const lines = [`ブロック分け表と、${blocks.length}ブロック分の対戦表を作りました（作業表のタブの右に並んでいます）。`];
+  if (unassigned.length) lines.push(`\n⚠ ブロックが空欄のため、表に入れていないチーム：${unassigned.map(r => r[BK.label] || r[BK.team]).join('、')}`);
+  lines.push(`\n申込一覧のブロック列も更新しました（${saved}件）。`);
+  lines.push('\n印刷するときは、ファイル → 印刷 で「横向き」「幅に合わせる」を選んでください。');
+  alert_(lines.join(''));
+}
+
+function courtsOf_(court0, block) {
+  const c = court0 + (block - 1) * 2;
+  return `${c}・${c + 1}`;
+}
+
+/* ブロック分け表（コート・ブロックごとに、番号順に「姓・姓」とチーム名） */
+function drawGrouping_(sh, date, ev, blocks, court0) {
+  const max = Math.max(...blocks.map(b => b.size));
+  const nc = 2 + max;
+  sh.getRange(1, 1).setValue(`${dateJa_(date)}　${ev.name}　組み合わせ表`).setFontWeight('bold').setFontSize(14);
+  const head = ['', 'コート'];
+  for (let i = 1; i <= max; i++) head.push(i);
+  sh.getRange(2, 1, 1, nc).setValues([head]).setFontWeight('bold').setBackground('#EEEEEA');
+  blocks.forEach((b, i) => {
+    const r = 3 + i * 2;
+    const names = ['', ''], teams = ['', ''];
+    for (let j = 0; j < max; j++) {
+      const s = b.slots[j];
+      names.push(s ? s[BK.label] : '');
+      teams.push(s ? s[BK.team] : '');
+    }
+    names[0] = `${b.no}ブロック`;
+    names[1] = courtsOf_(court0, b.no);
+    sh.getRange(r, 1, 2, nc).setValues([names, teams]);
+    sh.getRange(r, 1, 2, 1).merge();
+    sh.getRange(r, 2, 2, 1).merge();
+    sh.getRange(r, 3, 1, max).setFontSize(12).setFontWeight('bold');
+    sh.getRange(r + 1, 3, 1, max).setFontSize(10);
+    sh.getRange(r, 1, 2, nc).setBorder(true, true, true, true, true, false, '#000000', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+    sh.getRange(r, 3, 1, max).setBorder(null, null, true, null, null, null, '#000000', SpreadsheetApp.BorderStyle.DOTTED);
+  });
+  const all = sh.getRange(2, 1, 1 + blocks.length * 2, nc);
+  all.setHorizontalAlignment('center').setVerticalAlignment('middle');
+  sh.getRange(2, 1, 1, nc).setBorder(true, true, true, true, true, null, '#000000', SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  sh.setColumnWidth(1, 80);
+  sh.setColumnWidth(2, 60);
+  for (let c = 3; c <= nc; c++) sh.setColumnWidth(c, 115);
+  sh.setRowHeight(2, 28);
+  for (let r = 3; r < 3 + blocks.length * 2; r++) sh.setRowHeight(r, 26);
+  sh.setHiddenGridlines(true);
+}
+
+/* 本部提出用の対戦表（1ブロック） */
+function drawBlock_(sh, evKey, b, court0) {
+  const n = b.size;
+  const nc = 2 + n + 3;
+  const MED = SpreadsheetApp.BorderStyle.SOLID_MEDIUM, THIN = SpreadsheetApp.BorderStyle.SOLID;
+  sh.getRange('B1').setValue('本部提出用').setFontSize(14);
+  sh.getRange('B2').setValue(`${courtsOf_(court0, b.no)}コート　　${BK_RULE}`).setFontSize(12);
+
+  const head = [`${BK_LABEL[evKey]}${b.no}`, ''];
+  for (let i = 1; i <= n; i++) head.push(i);
+  head.push('勝-敗', '試合\n得点', '順位');
+  sh.getRange(3, 1, 1, nc).setValues([head]).setFontWeight('bold');
+  sh.getRange(3, 1, 1, 2).merge().setFontSize(13);
+  sh.getRange(3, 1, 1, nc).setBorder(true, true, true, true, true, null, '#000000', MED);
+
+  const top = 4;
+  const body = [];
+  b.slots.forEach((s, i) => {
+    const r1 = [i + 1, s ? s[BK.label] : ''], r2 = ['', s ? s[BK.team] : ''];
+    for (let j = 1; j <= n; j++) { r1.push(j === i + 1 ? '' : '-'); r2.push(''); }
+    r1.push('', '', ''); r2.push('', '', '');
+    body.push(r1, r2);
+  });
+  sh.getRange(top, 1, n * 2, nc).setValues(body);
+  for (let i = 0; i < n; i++) {
+    const r = top + i * 2;
+    sh.getRange(r, 1, 2, 1).merge();
+    for (let c = 3; c <= nc; c++) sh.getRange(r, c, 2, 1).merge();
+    sh.getRange(r, 1, 2, nc).setBorder(true, true, true, true, true, null, '#000000', MED);
+    sh.getRange(r, 2).setFontSize(12).setFontWeight('bold').setBorder(null, null, true, null, null, null, '#000000', THIN);
+    sh.getRange(r + 1, 2).setFontSize(10);
+    sh.getRange(r, 3 + i, 2, 1).setBackground('#9E9E9E');   // 自分どうしのマス（斜線の代わり）
+  }
+  sh.getRange(3, 1, 1 + n * 2, nc).setHorizontalAlignment('center').setVerticalAlignment('middle');
+  sh.getRange(top, 3, n * 2, n).setFontColor('#8A8A86');
+
+  const lines = orderLines_(n, matchOrder_(n));
+  const r0 = top + n * 2 + 1;
+  sh.getRange(r0, 1).setValue('試合順（ ）は審判').setFontWeight('bold');
+  lines.forEach((l, i) => {
+    sh.getRange(r0 + 1 + i, 1, 1, nc).merge().setValue(l).setFontSize(11).setVerticalAlignment('middle');
+    sh.setRowHeight(r0 + 1 + i, 24);
+  });
+  sh.getRange(r0 + 1, 1, lines.length, nc).setBorder(true, true, true, true, null, null, '#000000', MED);
+
+  sh.setColumnWidth(1, 30);
+  sh.setColumnWidth(2, 130);
+  for (let c = 3; c < 3 + n; c++) sh.setColumnWidth(c, 80);
+  sh.setColumnWidth(3 + n, 70);
+  sh.setColumnWidth(4 + n, 55);
+  sh.setColumnWidth(5 + n, 55);
+  sh.setRowHeight(1, 32);
+  sh.setRowHeight(2, 24);
+  sh.setRowHeight(3, 38);
+  for (let r = top; r < top + n * 2; r++) sh.setRowHeight(r, 30);
+  sh.setHiddenGridlines(true);
+}
+
+/* ─────────────────────────────
+   メニュー：順位を申込一覧に記録する（作業表のタブで）
+───────────────────────────── */
+function recordBracketResults() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const work = ss.getActiveSheet();
+  if (!metaOf_(work, BK_WORK_META)) return alert_('組み合わせの作業表のタブ（「組合せ 12/28 ミックス」のような名前）を開いてから、もう一度押してください。');
+  const n = writeResults_(work);
+  alert_(`申込一覧の「ブロック」「順位」列に記録しました（${n}件）。次の大会の作業表の「前回のブロック-順位」に出ます。`);
+}
+
+/* 作業表のブロック・順位を、申込一覧の X・Y 列に書く。書いた件数を返す */
+function writeResults_(work) {
+  const want = {};
+  readWork_(work).forEach(r => {
+    const id = String(r[BK.id]).trim();
+    if (id) want[id] = [bkNum_(r[BK.block]) || '', bkNum_(r[BK.place]) || ''];
+  });
+  if (!Object.keys(want).length) return 0;
+  return withLock_(() => {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('申込一覧');
+    const last = lastRowOf_(sh);
+    if (last < 2) return 0;
+    const ids = sh.getRange(2, COL.id + 1, last - 1, 1).getValues();
+    const range = sh.getRange(2, COL.block + 1, last - 1, 2);
+    const vals = range.getValues();
+    let count = 0;
+    ids.forEach((r, i) => {
+      const w = want[String(r[0]).trim()];
+      if (!w) return;
+      vals[i] = w;
+      count++;
+    });
+    if (count) range.setValues(vals);
+    return count;
+  });
+}
+
+/* ─────────────────────────────
+   目印・片付け
+───────────────────────────── */
+function metaOf_(sh, key) {
+  const m = sh.getDeveloperMetadata().find(x => x.getKey() === key);
+  return m ? m.getValue() : null;
+}
+/* { '大会|種目': シート }（同じ値が複数あれば最初のもの） */
+function bracketSheets_(ss, key) {
+  const out = {};
+  ss.getSheets().forEach(s => { const v = metaOf_(s, key); if (v && !out[v]) out[v] = s; });
+  return out;
+}
+function bracketSheetsAll_(ss, key) {
+  const out = {};
+  ss.getSheets().forEach(s => { const v = metaOf_(s, key); if (v) (out[v] = out[v] || []).push(s); });
+  return out;
+}
+
+/* 開催日から7日すぎた大会の印刷用タブを消す（hourlyJob から） */
+function cleanBracketPrints_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const limit = dateKey_(new Date(Date.now() - VIEW_KEEP_DAYS * 864e5));
+  Object.entries(bracketSheetsAll_(ss, BK_PRINT_META)).forEach(([k, list]) => {
+    if (k.split('|')[0] < limit) list.forEach(s => ss.deleteSheet(s));
+  });
+}

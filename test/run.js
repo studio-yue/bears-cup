@@ -114,7 +114,7 @@ const env = makeGlobals();
 const ctx = vm.createContext(env.g);
 const gasDir = path.join(__dirname, '..', 'gas');
 const src = fs.readdirSync(gasDir).filter(f => f.endsWith('.gs')).sort().map(f => fs.readFileSync(path.join(gasDir, f), 'utf8')).join('\n');
-vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addDeadlineTestTours, addManualEntry, sendDigestIfDue_, splitMessage_, sendFeeRemindersIfDue_, onSheetEdit };', ctx);
+vm.runInContext(src + '\n;globalThis.__ = { ENTRY_HEADERS, TOURNAMENT_HEADERS, PRIVATE_HEADERS, SAVED_HEADERS, HISTORY_HEADERS, CANDIDATE_HEADERS, doPost, seedDemoData, clearSamples, addDeadlineTestTours, addManualEntry, sendDigestIfDue_, splitMessage_, sendFeeRemindersIfDue_, onSheetEdit, matchOrder_, generateOrder_, orderLines_, bracketRowsFor_, mergeWork_, assignBlocks_, load_, BK };', ctx);
 const G = ctx.__;
 const CtxDate = vm.runInContext('Date', ctx);   // GAS 側の Date（instanceof を合わせるため）
 
@@ -438,6 +438,68 @@ test('キャンセル料：LINEの人には振込先・期限・ほかの支払�
 test('長い通知は5,000文字以内に分ける', () => {
   const parts = G.splitMessage_(Array.from({ length: 300 }, (_, i) => '行' + i + 'あ'.repeat(40)).join('\n'));
   assert.ok(parts.length > 1 && parts.every(p => p.length <= 4800));
+});
+
+test('組み合わせ表：試合順（7・8・9組はこれまでの順、ほかは自動）は総当たり・同時の2試合は別チーム・審判は休みのチーム', () => {
+  for (let k = 2; k <= 12; k++) {
+    const o = G.matchOrder_(k);
+    const seen = new Set(o.map(m => [Math.min(m.a, m.b), Math.max(m.a, m.b)].join('-')));
+    assert.strictEqual(o.length, k * (k - 1) / 2, k + '組の試合数');
+    assert.strictEqual(seen.size, o.length, k + '組に同じ対戦');
+    if (k < 4) o.forEach(m => assert.ok(![m.a, m.b].includes(m.ref), `${k}組：審判が試合中`));
+    for (let i = 0; k >= 4 && i + 1 < o.length; i += 2) {
+      const play = [o[i].a, o[i].b, o[i + 1].a, o[i + 1].b];
+      assert.strictEqual(new Set(play).size, 4, `${k}組 ${i}番目：同時の2試合に同じチーム`);
+      [o[i], o[i + 1]].forEach(m => { if (m.ref) assert.ok(!play.includes(m.ref), `${k}組：審判が試合中`); });
+    }
+    if (k >= 6) assert.ok(o.every(m => m.ref), k + '組：審判がいない試合');
+  }
+  assert.ok(G.orderLines_(7, G.matchOrder_(7))[0].startsWith('7組　　2－7（4）　3－6（1）'));
+});
+
+test('組み合わせ表：作業表の行（前回のブロック-順位）・入力は残す・ブロックと番号の振り分け', () => {
+  const ent = env.sheets['申込一覧'];
+  const mkRow = (id, tid, p1s, p2s, st, block, place, rank, g1 = '一', g2 = '花') => {
+    const r = Array(G.ENTRY_HEADERS.length).fill('');
+    const [y, m, d] = tid.split('-').map(Number);
+    Object.assign(r, { 0: id, 1: new CtxDate(Date.UTC(y, m - 1, d - 10)), 2: new CtxDate(Date.UTC(y, m - 1, d, -9 + 12)), 3: 'ミックスダブルス', 4: 'くま', 5: p1s, 6: g1, 7: p2s, 8: g2, 9: '09011112222', 10: rank, 11: st, 20: 'LINE', 23: block, 24: place });
+    ent.data.push(r);
+  };
+  mkRow('BK-1', '2030-01-10', '熊田', '森', '参加確定', 3, 2, 'B');
+  mkRow('BK-2', '2030-02-10', '森', '熊田', '参加確定', '', '', 'BC', '花', '一');   // 前回と同じペア（順番違い）
+  mkRow('BK-3', '2030-02-10', '鈴木', '佐藤', '参加確定', '', '', 'A');
+  mkRow('BK-4', '2030-02-10', '取消', '太郎', '取消', '', '', 'A');
+  const ctx2 = G.load_();
+  const rows = G.bracketRowsFor_(ctx2, '2030-02-10', 'mix');
+  const B = G.BK;
+  assert.strictEqual(rows.length, 2);
+  const kuma = rows.find(r => r[B.id] === 'BK-2');
+  assert.strictEqual(kuma[B.label], '森・熊田');
+  assert.strictEqual(kuma[B.prevDate], '1/10');
+  assert.strictEqual(kuma[B.prevResult], '3-2');
+  assert.strictEqual(rows.find(r => r[B.id] === 'BK-3')[B.prevDate], '');
+
+  // 1回目：ランク順（A → BC）
+  let m = G.mergeWork_([], rows);
+  assert.strictEqual(m.rows.map(r => r[B.id]).join(), 'BK-3,BK-2');
+  // 運営が入力 → 最新にしても残る。手で足した行も残る。参加確定でなくなった行は外す
+  m.rows[0][B.block] = 1; m.rows[1][B.block] = '１'; m.rows[1][B.no] = 2; m.rows[1][B.label] = '森・熊田（兄）';
+  const manual = Array(rows[0].length).fill(''); manual[B.block] = 1; manual[B.label] = '飛び入り・組'; manual[B.team] = '当日';
+  const ghost = rows[0].slice(); ghost[B.id] = 'BK-9';
+  m = G.mergeWork_(m.rows.concat([manual, ghost]), rows);
+  assert.strictEqual(m.removed.map(r => r[B.id]).join(), 'BK-9');
+  assert.strictEqual(m.rows.find(r => r[B.id] === 'BK-2')[B.label], '森・熊田（兄）');
+  const a = G.assignBlocks_(m.rows);
+  assert.strictEqual(a.errors.length, 0);
+  assert.strictEqual(a.blocks.length, 1);
+  assert.strictEqual(a.blocks[0].size, 3);
+  assert.strictEqual(a.blocks[0].slots.map(s => s[B.label]).join(), '鈴木・佐藤,森・熊田（兄）,飛び入り・組');   // 空欄は 1, 3 を振る
+  // 番号の重なりはエラー、ブロック空欄は知らせる
+  const dup = m.rows.map(r => r.slice()); dup[0][B.no] = 2; dup[1][B.no] = 2; dup[2][B.block] = '';
+  const a2 = G.assignBlocks_(dup);
+  assert.ok(a2.errors[0].includes('1ブロックの番号2が2つ'));
+  assert.strictEqual(a2.unassigned.length, 1);
+  dropRows(ent, r => String(r[0]).startsWith('BK-'));
 });
 
 test('締切テスト用の大会：締切が今日（受付中）と開催日が今日（受付終了）', () => {
