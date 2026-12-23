@@ -131,17 +131,17 @@ function noticeCancelled_({ ctx, t, entry, owner, prevStatus, fee, feeYen, promo
     `日程：${dateJa_(t.date)}`,
     `種目：${evName}`,
     `チーム：${r[COL.team]}`,
-    ...(fee ? ['', ...feeRequestLines_(c, feeYen, due, '開催日の7日前以降の取り消しのため、')] : []),
+    ...(fee ? ['', ...feeRequestLines_(c, feeYen, due, `開催日の6日前（${mdJa_(t.feeFrom)}）以降の取り消しのため、`)] : []),
     '', 'またのご参加をお待ちしています。',
   ].join('\n')) : 'none';
 
   const feeNote = !fee ? []
-    : !lineUser ? ['', `開催日の7日前以降の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。`,
+    : !lineUser ? ['', `開催日の6日前（${mdJa_(t.feeFrom)}）以降の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。`,
       'LINEで申し込んでいない方なので、ご本人への連絡（振込先・期限）をお願いします。']
-    : sent === 'sent' || sent === 'dev' ? ['', `開催日の7日前以降の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。`,
+    : sent === 'sent' || sent === 'dev' ? ['', `開催日の6日前（${mdJa_(t.feeFrom)}）以降の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。`,
       `ご本人にLINEで振込先をお送りしました（期限：${mdJa_(due)}）。`,
       '入金を確かめたら、申込一覧の「キャンセル料支払い済み」にチェックを入れてください。']
-    : ['', `開催日の7日前以降の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。`,
+    : ['', `開催日の6日前（${mdJa_(t.feeFrom)}）以降の取り消しのため、キャンセル料（${yen_(feeYen)}）がかかります。`,
       '⚠ ご本人にLINEを送れませんでした。振込先の連絡をお願いします。'];
   const noBank = fee && !bankOf_(c) ? ['⚠ 設定タブの「振込先（キャンセル料）」が空のため、振込先を送れていません。'] : [];
 
