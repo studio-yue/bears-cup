@@ -379,6 +379,7 @@ function buildPrints_(ss, work, key, manual) {
     const before = rows.map(r => r[BK.no]);
     const { blocks, errors, unassigned } = assignBlocks_(rows);
     const out = bracketFile_(true);
+    if (manual) shareWithEditors_(ss, out);
     const mine = () => (bracketSheetsAll_(out, BK_PRINT_META)[key] || []);
     if (errors.length || !blocks.length) {
       const why = errors.length ? errors : ['ブロックが1つも入っていません'];
@@ -516,6 +517,18 @@ function bracketFile_(create) {
   first.getRange('A2:A6').setWrap(true);
   props.setProperty(BK_FILE_PROP, f.getId());
   return f;
+}
+
+/* 申込のスプレッドシートの持ち主・編集者が、印刷用のファイルも開けるようにする（足りない人だけ足す） */
+function shareWithEditors_(ss, f) {
+  try {
+    const have = {};
+    f.getEditors().concat([f.getOwner()]).filter(Boolean).forEach(u => { have[u.getEmail()] = true; });
+    const want = ss.getEditors().concat([ss.getOwner()]).filter(Boolean).map(u => u.getEmail()).filter(e => e && !have[e]);
+    if (want.length) f.addEditors(want);
+  } catch (err) {
+    console.error('印刷用のファイルの共有に失敗', err && err.message);
+  }
 }
 
 /* メッセージと「開く」ボタンの画面（アラートにはリンクを置けないため） */
@@ -747,6 +760,7 @@ function draftBlocks_(rows, per) {
    申込IDは TEST-B…、大会にはテスト用のメモを付けるので、「テスト用データを消す」で消える
 ───────────────────────────── */
 function seedBracketTestData() {
+  if (!ownerOnly_()) return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const tour = ss.getSheetByName('大会');
   const entry = ss.getSheetByName('申込一覧');

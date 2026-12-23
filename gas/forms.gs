@@ -22,6 +22,7 @@ const RANK_CHOICES = ['A', 'AB（AとBのあいだ）', 'B', 'BC（BとCのあ�
    メニュー：フォームを作る
 ───────────────────────────── */
 function setupForms() {
+  if (!ownerOnly_()) return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss.getSheetByName('申込一覧')) return alert_('先にメニュー「初期設定」を実行してください。');
   const props = PropertiesService.getScriptProperties();

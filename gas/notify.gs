@@ -267,6 +267,7 @@ function handleWebhook_(body) {
  * LINE の公開されている設定情報を読みに行くだけで、トークンなどは送らない。
  */
 function allowLineAccess() {
+  if (!ownerOnly_()) return;
   const res = UrlFetchApp.fetch('https://api.line.me/oauth2/v2.1/verify', {
     method: 'post', payload: { id_token: 'check', client_id: '0' }, muteHttpExceptions: true,
   });

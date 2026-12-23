@@ -122,6 +122,7 @@ function onOpen() {
    初期設定（何度実行しても壊れない）
 ───────────────────────────── */
 function setupSpreadsheet() {
+  if (!ownerOnly_()) return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   ss.setSpreadsheetLocale('ja_JP');
   ss.setSpreadsheetTimeZone('Asia/Tokyo');
@@ -392,6 +393,7 @@ function buildSimple_(sh, headers, w, isNew) {
    仮のLINEユーザー dev-user-1 / dev-user-2 の申し込みを含む（DEV_MODE で使う）
 ───────────────────────────── */
 function seedDemoData() {
+  if (!ownerOnly_()) return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const tour = ss.getSheetByName('大会');
   const entry = ss.getSheetByName('申込一覧');
@@ -460,6 +462,7 @@ function seedDemoData() {
    ・開催日が今日の大会…今日は「受付終了」で出て、明日0時にサイトから消える
    テスト用の目印（メモ）を付けるので、「テスト用データを消す」で消える */
 function addDeadlineTestTours() {
+  if (!ownerOnly_()) return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const tour = ss.getSheetByName('大会');
   if (!tour) return alert_('先にメニュー「初期設定」を実行してください。');
@@ -494,6 +497,7 @@ function addDeadlineTestTours() {
    ・仮ユーザー（dev-user-1／2）が DEV_MODE で申し込んだ行（非公開タブで持ち主を見る）
    ・テスト用の大会・仮ユーザーの保存内容 */
 function clearSamples() {
+  if (!ownerOnly_()) return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const ids = new Set();
   const priv = ss.getSheetByName('非公開');
@@ -626,6 +630,21 @@ function colLetter_(n) {
 
 function widths_(sh, w) {
   w.forEach((px, i) => sh.setColumnWidth(i + 1, px));
+}
+
+/* 初期設定・フォーム・LINE・テスト用データのメニューは、スプレッドシートの持ち主だけ
+   （ほかの編集者が押すと、トリガーがその人の名前で二重にでき、通知が2回届くなどのため） */
+function ownerOnly_() {
+  try {
+    if (typeof Session === 'undefined') return true;
+    const owner = SpreadsheetApp.getActiveSpreadsheet().getOwner();
+    const me = Session.getEffectiveUser().getEmail();
+    if (!owner || !me || owner.getEmail() === me) return true;
+  } catch (e) {
+    return true;   // 確かめられないときは止めない
+  }
+  alert_('このメニューは、スプレッドシートの持ち主だけが使えます。');
+  return false;
 }
 
 function alert_(msg) {
